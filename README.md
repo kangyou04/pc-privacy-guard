@@ -88,3 +88,11 @@
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+
+## License
+
+**Freeware & Source-Available (No Monetization / No Resale)** — see [LICENSE](LICENSE).
+
+- **Free to use** for personal computers and internal company/organizational security monitoring.
+- **Strictly prohibited** without prior written permission: selling, reselling, paid distribution, subscriptions/paywalls, adware bundling, or packaging this software (or derivative versions) into a commercial product or paid service.

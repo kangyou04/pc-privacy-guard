@@ -68,6 +68,11 @@ class GuardEngine:
         self.base_dir: Path = self.storage.db_path.resolve().parent.parent
         self.server_url: str = "http://127.0.0.1:8765"
 
+        # 이전 폴링 키 집합 (신규 발생 이벤트만 기록/알림)
+        self._prev_device_keys: set[str] = set()
+        self._prev_net_keys: set[str] = set()
+        self._baseline_ready = False
+
     def _wake_widget_on_alert(self) -> None:
         """위젯이 닫혀(트레이 최소화) 있을 때 긴급 경보가 뜨면 위젯을 자동으로 다시 띄운다."""
         now = time.time()
@@ -78,11 +83,6 @@ class GuardEngine:
             launch_widget_process(self.base_dir, url=self.server_url)
         except Exception:
             pass
-
-        # 이전 폴링 키 집합 (신규 발생 이벤트만 기록/알림)
-        self._prev_device_keys: set[str] = set()
-        self._prev_net_keys: set[str] = set()
-        self._baseline_ready = False
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():

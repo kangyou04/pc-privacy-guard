@@ -59,3 +59,11 @@
 - **Modo usuario (Ring 3, 1–2s)**: Detecta e informa al instante tras el evento para actuar en 1 clic, sin utilizar drivers de kernel invasivos.
 - **Tráfico HTTPS y fugas mínimas de solo lectura**: No descifra paquetes HTTPS ni puede detectar malware avanzado que solo lea pocos KB en <0.3s sin modificar archivos.
 - **Permisos de Administrador**: El bloqueo en el Firewall de Windows y el modo `WriteProtect` del sistema para USB requieren ejecución como Administrador.
+
+
+## Licencia (License)
+
+**Software Gratuito · Código Disponible (Prohibida su Monetización y Reventa)** — consulta [LICENSE](../LICENSE).
+
+- **Uso gratuito permitido**: gratis para uso personal y uso interno dentro de empresas u organizaciones para proteger sus propios equipos.
+- **Estrictamente prohibido sin permiso previo por escrito**: vender, revender, cobrar por descargas o suscripciones, distribuir con adware o empaquetar este software (o versiones derivadas) dentro de un producto comercial o servicio de pago.
