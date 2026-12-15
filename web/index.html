@@ -782,8 +782,8 @@
         <h2 data-i18n="card_folders">감시 중인 민감 폴더 (실시간 이벤트 · 압축 생성 · 키 파일 변경 · 대량 변조 감시)</h2>
         <form id="form-add-folder" class="form-grid">
           <div class="field" style="grid-column: span 2;">
-            <label data-i18n="lbl_folder_path">폴더 전체 경로 (예: C:\Users\USER\Documents)</label>
-            <input type="text" id="folder-path" placeholder="C:\Users\USER\Documents" required />
+            <label data-i18n="lbl_folder_path">폴더 전체 경로 (예: C:\Users\YourName\Documents)</label>
+            <input type="text" id="folder-path" placeholder="C:\Users\YourName\Documents" required />
           </div>
           <div class="field">
             <label data-i18n="lbl_folder_alias">별칭 (선택)</label>
@@ -916,7 +916,7 @@
         web_url_hint: '전체 주소(https://...)를 그대로 붙여넣어도 도메인만 자동 추출됩니다.', btn_save_web: '허용 웹 저장',
         lbl_upload_mb: '10초 누적 업로드 경보 기준 (MB)', btn_save_threshold: '임계치 저장',
         upload_cfg_desc: '민감 폴더에서 압축 파일 생성·키 파일 변경·대량 변동이 발생한 직후 외부 업로드가 임계치를 넘으면 [파일 외부 유출 의심] 긴급 알림이 발생합니다.',
-        lbl_folder_path: '폴더 전체 경로 (예: C:\\Users\\USER\\Documents)', lbl_folder_alias: '별칭 (선택)', btn_add_folder: '감시 폴더 추가',
+        lbl_folder_path: '폴더 전체 경로 (예: C:\\Users\\YourName\\Documents)', lbl_folder_alias: '별칭 (선택)', btn_add_folder: '감시 폴더 추가',
         opt_all: '전체 카테고리', opt_exfil: '파일 유출 의심', opt_file: '민감 폴더', opt_startup: '시작프로그램', opt_action: '차단/조치',
         lbl_inc_sup: '허용됨 포함', btn_clear_log: '로그 비우기', last_scan: '최근 스캔: ',
         empty_dev: '현재 마이크나 카메라를 사용 중인 앱이 없습니다.', empty_alerts: '최근 보안 경고가 없습니다.',
@@ -1007,7 +1007,7 @@
         web_url_hint: 'Pasting a full URL (https://...) automatically extracts the domain.', btn_save_web: 'Save Allowed Web',
         lbl_upload_mb: '10s Upload Spike Alert Threshold (MB)', btn_save_threshold: 'Save Threshold',
         upload_cfg_desc: 'Triggers an urgent [Possible File Exfiltration] alert if an upload spike follows sensitive folder archive/key activity.',
-        lbl_folder_path: 'Folder Full Path (e.g. C:\\Users\\USER\\Documents)', lbl_folder_alias: 'Alias (Optional)', btn_add_folder: 'Add Watched Folder',
+        lbl_folder_path: 'Folder Full Path (e.g. C:\\Users\\YourName\\Documents)', lbl_folder_alias: 'Alias (Optional)', btn_add_folder: 'Add Watched Folder',
         opt_all: 'All Categories', opt_exfil: 'File Exfiltration', opt_file: 'Sensitive Folder', opt_startup: 'Startup', opt_action: 'Actions',
         lbl_inc_sup: 'Include Allowed', btn_clear_log: 'Clear Logs', last_scan: 'Last scan: ',
         empty_dev: 'No apps are currently using the microphone or camera.', empty_alerts: 'No recent security alerts.',
@@ -1098,7 +1098,7 @@
         web_url_hint: 'フルURL (https://...) を貼り付けてもドメインのみ自動抽出されます。', btn_save_web: '許可Webを保存',
         lbl_upload_mb: '10秒間の送信量アラート基準 (MB)', btn_save_threshold: '基準を保存',
         upload_cfg_desc: '重要フォルダでの圧縮作成・鍵変更直後に送信量が基準を超えると緊急アラートを発報します。',
-        lbl_folder_path: 'フォルダのフルパス (例: C:\\Users\\USER\\Documents)', lbl_folder_alias: '別名 (任意)', btn_add_folder: '監視フォルダ追加',
+        lbl_folder_path: 'フォルダのフルパス (例: C:\\Users\\YourName\\Documents)', lbl_folder_alias: '別名 (任意)', btn_add_folder: '監視フォルダ追加',
         opt_all: 'すべてのカテゴリ', opt_exfil: 'ファイル流出疑い', opt_file: '重要フォルダ', opt_startup: 'スタートアップ', opt_action: '措置',
         lbl_inc_sup: '許可済みを含む', btn_clear_log: 'ログ消去', last_scan: '最終スキャン: ',
         empty_dev: '現在マイクやカメラを使用しているアプリはありません。', empty_alerts: '最近のセキュリティ警告はありません。',
@@ -1189,7 +1189,7 @@
         web_url_hint: '直接粘贴完整链接(https://...)也会自动提取域名。', btn_save_web: '保存允许网站',
         lbl_upload_mb: '10秒累计上传告警阈值 (MB)', btn_save_threshold: '保存阈值',
         upload_cfg_desc: '敏感文件夹出现压缩包或密钥变动后若上传量超标，将触发紧急文件外泄告警。',
-        lbl_folder_path: '文件夹完整路径 (例: C:\\Users\\USER\\Documents)', lbl_folder_alias: '别名 (可选)', btn_add_folder: '添加监控文件夹',
+        lbl_folder_path: '文件夹完整路径 (例: C:\\Users\\YourName\\Documents)', lbl_folder_alias: '别名 (可选)', btn_add_folder: '添加监控文件夹',
         opt_all: '全部分类', opt_exfil: '疑似文件外泄', opt_file: '敏感文件夹', opt_startup: '启动项', opt_action: '处置记录',
         lbl_inc_sup: '包含已允许', btn_clear_log: '清空日志', last_scan: '最近扫描: ',
         empty_dev: '当前没有应用正在使用麦克风或摄像头。', empty_alerts: '最近没有安全告警。',
@@ -1280,7 +1280,7 @@
         web_url_hint: 'Al pegar una URL completa (https://...), se extrae el dominio automáticamente.', btn_save_web: 'Guardar web permitida',
         lbl_upload_mb: 'Umbral de alerta de subida en 10s (MB)', btn_save_threshold: 'Guardar umbral',
         upload_cfg_desc: 'Activa una alerta urgente si hay un pico de subida tras cambios en archivos sensibles.',
-        lbl_folder_path: 'Ruta completa de carpeta (ej. C:\\Users\\USER\\Documents)', lbl_folder_alias: 'Alias (Opcional)', btn_add_folder: 'Añadir carpeta',
+        lbl_folder_path: 'Ruta completa de carpeta (ej. C:\\Users\\YourName\\Documents)', lbl_folder_alias: 'Alias (Opcional)', btn_add_folder: 'Añadir carpeta',
         opt_all: 'Todas las categorías', opt_exfil: 'Fuga de archivos', opt_file: 'Carpeta sensible', opt_startup: 'Inicio', opt_action: 'Acciones',
         lbl_inc_sup: 'Incluir permitidos', btn_clear_log: 'Limpiar registros', last_scan: 'Último escaneo: ',
         empty_dev: 'Ninguna aplicación está usando el micrófono o la cámara ahora.', empty_alerts: 'No hay alertas de seguridad recientes.',
