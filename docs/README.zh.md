@@ -1,0 +1,61 @@
+<p align="center">
+  <img src="../assets/icon_preview.png" width="84" alt="PC Privacy Guard Icon" />
+</p>
+
+<h1 align="center">PC Privacy Guard (中文)</h1>
+
+<p align="center">
+  <strong>零第三方依赖 · Windows 实时隐私、USB 防泄密与局域网监控工具</strong><br/>
+  纯 Python 3.12 标准库 + Windows 官方 API 构建
+</p>
+
+<p align="center">
+  <a href="../README.md">English</a> |
+  <a href="README.ko.md">한국어</a> |
+  <a href="README.ja.md">日本語</a> |
+  <b>中文</b> |
+  <a href="README.es.md">Español</a>
+</p>
+
+---
+
+## 界面预览
+
+![实时监控面板](../promo_shots/01_live_alert_ko.png)
+![允许应用与网站管理](../promo_shots/02_allowlist_ko.png)
+
+---
+
+## 安装与运行方法
+
+### 方式 1：直接运行 Windows EXE（无需安装 Python · 推荐）
+1. 在 [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) 页面下载 **`PCPrivacyGuard-Windows.zip`** 并解压。
+2. 双击 **`PCPrivacyGuard.exe`**，即可自动启动**任务栏托盘图标 + 右下角悬浮小组件 + 本地控制面板 (`http://127.0.0.1:8765/`)**。
+
+> **关于 Windows SmartScreen（“Windows 已保护你的电脑”）提示**  
+> 由于本项目为个人开源软件、未购买付费代码签名证书，首次运行可能出现蓝色安全提示。点击 **“更多信息” → “仍要运行”** 即可。  
+> 所有发布版 EXE 均由 **GitHub Actions** 直接从本仓库公开源码（零第三方依赖）自动构建，并附带 `SHA256SUMS.txt` 供校验。
+
+### 方式 2：通过源码运行 (Python 3.10+)
+1. 点击 **Code → Download ZIP** 下载并解压。
+2. 双击 **`install_and_run.bat`** 即可创建桌面快捷方式并启动；卸载时双击 **`uninstall.bat`** 后删除文件夹即可。
+
+---
+
+## 核心功能
+
+- **麦克风与摄像头实时监控**：未允许的应用或网页开启设备时立即告警；支持按权限细分放行及真实地址栏 URL 验证（防止网页标题伪装绕过）。
+- **右下角悬浮小组件与一键强杀**：异常时小组件**整体红灯闪烁**，点击“查看”即可直接查看原因并执行**立即强杀 / 防火墙拦截 / 放行 / USB 审批或锁定**。
+- **USB 移动存储管控、管理员 PIN 审批与拷贝审计 (CSV)**：实时检测新 U 盘接入与文件写入；支持管理员 PIN（PBKDF2 加密 + 5次错误锁定）按部门与事由临时放行 10/30/60 分钟并自动复锁，完整记录**时间、盘符、文件名/路径、大小与审批状态**，支持一键导出 CSV。
+- **敏感文件夹监控与外泄关联告警**：通过 `ReadDirectoryChangesW` 实时监测压缩包创建、密钥文件变更与批量变动，结合上传流量激增与进程 I/O 追踪发出外泄预警。
+- **外网 TCP/UDP · 局域网(LAN)其他电脑连入 · 启动项篡改监控**：支持监测内网其他电脑通过 RDP(`3389`)/SMB(`445`)/SSH(`22`) 连入本机，并可配置可信内网 IP 白名单。
+- **内置 5 种语言**：支持韩语、英语、日语、中文、西班牙语实时切换（面板与小组件同步）。
+
+---
+
+## 局限性说明（请务必了解）
+
+- **不能替代杀毒软件（如 Windows Defender）**：建议与杀毒软件配合使用，专门补足正常软件、AI 工具、浏览器及 USB 外拷的隐私行为监控。
+- **用户态 (Ring 3) 实时检测（1~2秒）**：属于事发后即时告警与一键阻断架构，并非内核级前置拦截驱动。
+- **只读小流量外泄与 HTTPS 明文**：无法解密 HTTPS 流量内容，也难以捕获不修改文件、仅静默读取几百 KB 并在 0.3 秒内结束的高级窃密木马。
+- **管理员权限**：一键 Windows 防火墙拦截与系统级 USB 只读锁 (`WriteProtect`) 需以管理员权限运行；普通权限下强杀进程与实时告警/审计日志均可正常工作。

@@ -1,0 +1,61 @@
+<p align="center">
+  <img src="../assets/icon_preview.png" width="84" alt="PC Privacy Guard Icon" />
+</p>
+
+<h1 align="center">PC Privacy Guard (Español)</h1>
+
+<p align="center">
+  <strong>Monitor de Privacidad, Control USB y Red Local (LAN) en Tiempo Real para Windows — Sin Dependencias</strong><br/>
+  Construido únicamente con la biblioteca estándar de Python 3.12 + APIs oficiales de Windows
+</p>
+
+<p align="center">
+  <a href="../README.md">English</a> |
+  <a href="README.ko.md">한국어</a> |
+  <a href="README.ja.md">日本語</a> |
+  <a href="README.zh.md">中文</a> |
+  <b>Español</b>
+</p>
+
+---
+
+## Capturas de Pantalla
+
+![Panel de Alerta en Vivo](../promo_shots/01_live_alert_ko.png)
+![Gestión de Permisos](../promo_shots/02_allowlist_ko.png)
+
+---
+
+## Cómo Instalar y Ejecutar
+
+### Opción 1: EXE independiente para Windows (No requiere Python · Recomendado)
+1. Descarga **`PCPrivacyGuard-Windows.zip`** desde [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) y descomprímelo.
+2. Haz doble clic en **`PCPrivacyGuard.exe`** para abrir automáticamente el **icono de bandeja, el mini widget flotante y el panel local (`http://127.0.0.1:8765/`)**.
+
+> **Aviso sobre Windows SmartScreen ("Windows protegió su PC")**  
+> Al ser un proyecto open-source independiente sin certificado comercial de firma de código, Windows puede mostrar una advertencia la primera vez. Haz clic en **Más información → Ejecutar de todas formas**.  
+> Todos los ejecutables se compilan automáticamente en **GitHub Actions** desde este código público (0 dependencias externas) junto con `SHA256SUMS.txt` para verificación.
+
+### Opción 2: Ejecutar desde el código fuente (Python 3.10+)
+1. Descarga el ZIP desde **Code → Download ZIP** y descomprímelo.
+2. Haz doble clic en **`install_and_run.bat`** (crea un acceso directo en el escritorio). Para desinstalar, ejecuta **`uninstall.bat`**.
+
+---
+
+## Funciones Principales
+
+- **Monitoreo de Micrófono y Cámara en Vivo**: Alerta inmediata ante apps o navegadores no permitidos, con permisos granulares por app y dominios verificados desde la barra de direcciones (bloquea falsificación de títulos).
+- **Mini Widget Flotante y Cierre Forzado en 1 Clic**: Parpadea **completamente en rojo** ante alertas; haz clic en **Ver** para inspeccionar el motivo y **Forzar cierre**, **Bloquear Firewall**, **Permitir app** o **Aprobar/Bloquear USB**.
+- **Control USB con PIN de Administrador y Registro Detallado (CSV)**: Detecta conexión USB y copia de archivos en tiempo real; permite aprobación temporal (10/30/60 min) con PIN cifrado (PBKDF2 + bloqueo tras 5 fallos) y registra **hora, unidad, archivo/ruta, tamaño y motivo** exportable a CSV.
+- **Carpetas Sensibles y Correlación de Fuga**: `ReadDirectoryChangesW` monitorea archivos ZIP, claves (`.env`/`.pem`/`.key`) y cambios masivos, correlacionándolos con picos de subida externa.
+- **Red Externa TCP/UDP · Accesos Entrantes LAN · Programas de Inicio**: Detecta conexiones entrantes desde otros PCs de la oficina (RDP `3389`, SMB `445`, SSH `22`) con lista blanca de IPs LAN de confianza.
+- **5 Idiomas Integrados**: `한국어`, `English`, `日本語`, `中文`, `Español`.
+
+---
+
+## Limitaciones Honestas
+
+- **No sustituye a un antivirus (como Windows Defender)**: Úsalo como capa complementaria de visibilidad y privacidad para apps legítimas, herramientas de IA, navegadores y copias USB.
+- **Modo usuario (Ring 3, 1–2s)**: Detecta e informa al instante tras el evento para actuar en 1 clic, sin utilizar drivers de kernel invasivos.
+- **Tráfico HTTPS y fugas mínimas de solo lectura**: No descifra paquetes HTTPS ni puede detectar malware avanzado que solo lea pocos KB en <0.3s sin modificar archivos.
+- **Permisos de Administrador**: El bloqueo en el Firewall de Windows y el modo `WriteProtect` del sistema para USB requieren ejecución como Administrador.

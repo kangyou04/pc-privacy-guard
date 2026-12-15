@@ -1,0 +1,15 @@
+# Local runtime data & session secrets (NEVER commit)
+data/
+*.db
+*.db-journal
+.session_token
+
+# Python caches & build outputs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/
+*.spec

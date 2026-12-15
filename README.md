@@ -1,0 +1,90 @@
+<p align="center">
+  <img src="assets/icon_preview.png" width="84" alt="PC Privacy Guard Icon" />
+</p>
+
+<h1 align="center">PC Privacy Guard</h1>
+
+<p align="center">
+  <strong>Zero-dependency Windows Real-Time Privacy, USB DLP & LAN Monitor</strong><br/>
+  Built purely with Python 3.12 Standard Library + Official Windows APIs (0 third-party packages)
+</p>
+
+<p align="center">
+  <b>English</b> |
+  <a href="docs/README.ko.md">한국어</a> |
+  <a href="docs/README.ja.md">日本語</a> |
+  <a href="docs/README.zh.md">中文</a> |
+  <a href="docs/README.es.md">Español</a>
+</p>
+
+---
+
+## Screenshots
+
+### 1. Live Alert Dashboard (Mic · Camera · Quick Force Kill)
+![Live Alert Dashboard](promo_shots/01_live_alert_ko.png)
+
+### 2. Allowed Apps, Websites & Trusted Office LAN IPs
+![Allowlist Management](promo_shots/02_allowlist_ko.png)
+
+---
+
+## How to Install & Run
+
+### Option 1: Standalone Windows EXE (No Python Required — Recommended)
+1. Download **`PCPrivacyGuard-Windows.zip`** from the [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) page and extract it.
+2. Double-click **`PCPrivacyGuard.exe`**.
+   - Automatically launches the **System Tray icon**, **Floating Mini Widget** (bottom-right), and **Local Dashboard** (`http://127.0.0.1:8765/`).
+
+> **Note on Windows SmartScreen ("Windows protected your PC")**  
+> Because this is an independent open-source project without a paid code-signing certificate, Windows may show a SmartScreen warning on first launch. Click **More info → Run anyway** to proceed.  
+> Every release EXE is built transparently by **GitHub Actions** directly from this public source code (zero third-party dependencies) and published with `SHA256SUMS.txt` for integrity verification.
+
+### Option 2: Run from Source (Python 3.10+)
+1. Click **Code → Download ZIP** and extract.
+2. Double-click **`install_and_run.bat`** (creates a Desktop shortcut with the shield icon and launches tray + widget + dashboard).
+3. To remove cleanly, double-click **`uninstall.bat`** and delete the folder.
+
+---
+
+## Key Features & Usage
+
+1. **Real-Time Microphone & Camera Monitoring**
+   - Detects the moment any unallowed app or browser turns on your mic/camera.
+   - **Per-category allowlist**: Allow `Discord` for mic only, while still alerting if it touches the camera.
+   - **URL-verified web allowlist**: Allow `chatgpt.com`, `gemini.google.com`, or `meet.google.com` without whitelisting the whole browser (blocks window-title spoofing).
+2. **Floating Mini Widget & One-Click Force Kill**
+   - Flashes **full-widget red** on security alerts.
+   - Click **Inspect** on the widget to see what triggered the alert and immediately **Force Kill**, **Block Firewall**, or **Allow App** (for USB alerts: **Approve 10m with Admin PIN** or **Lock USB Now**).
+   - Clicking `×` minimizes safely to the taskbar system tray while keeping live protection active.
+3. **USB Removable Drive Control & Detailed Transfer Audit (CSV)**
+   - Detects new USB drives and real-time file copies (`ReadDirectoryChangesW`).
+   - **Admin PIN Temporary Approval** (10 / 30 / 60 min, PBKDF2-HMAC-SHA256 hashed + 5-fail lockout) with auto-relock and Windows `WriteProtect` integration when run as Administrator.
+   - Logs every copied file (**timestamp, drive, file name/path, file size, approval status & reason**) with one-click **CSV export**.
+4. **Sensitive Folder & Upload Spike Exfiltration Correlation**
+   - Real-time monitoring (`ReadDirectoryChangesW`) of Desktop, Documents, `.ssh`, or custom folders for archive creation (`.zip`/`.7z`/`.rar`), credential/key changes (`.env`/`.pem`/`.key`), and mass edits.
+   - Combines folder anomalies with outbound upload spikes and `GetProcessIoCounters` per-process I/O attribution.
+5. **External TCP/UDP · Office LAN Inbound · Startup Tampering**
+   - Monitors public IP TCP/UDP connections, **inbound LAN connections from other office PCs** (RDP `3389`, SMB `445`, SSH `22`, WinRM `5985`, VNC `5900`), and `HKCU/HKLM Run` / `Startup` changes.
+   - Optional **Microsoft Sysmon** log integration (`sysmon-privacy-config.xml`).
+6. **5 Languages Built-in**: Switch between `한국어`, `English`, `日本語`, `中文`, `Español` in the top header (syncs both dashboard and mini widget).
+
+---
+
+## Security & Honest Limitations
+
+### Built-in Hardening
+- **Zero third-party dependencies** (Python stdlib + Windows APIs only).
+- Localhost-only binding (`127.0.0.1`), `Host`/`Origin` DNS Rebinding defense, session-file CSRF token (`X-Guard-Token`), PBKDF2 PIN hashing + rate limit, Base64 PowerShell notifications, DOM XSS & CSV formula injection defenses.
+
+### Limitations (What This Tool Does NOT Replace)
+- **Not a replacement for Antivirus / Enterprise Kernel EDR**: Works best **alongside Windows Defender** as a privacy & behavior visibility layer for legitimate apps, AI tools, browsers, and USB transfers.
+- **User-mode (Ring 3) detection (1–2s)**: Alerts and lets you kill/block immediately after an event occurs rather than hooking the OS kernel beforehand.
+- **Read-only tiny exfiltration & HTTPS payload**: Cannot inspect encrypted HTTPS payloads or detect malware that silently reads a tiny file (<1 MB) without modifying/archiving it and exits in under 0.3 seconds.
+- **Admin privileges**: One-click Windows Firewall blocking and OS-level USB `WriteProtect` require running as Administrator; in standard user mode, Force Kill and real-time alert/audit logging still work fully.
+
+## Run Tests
+
+```powershell
+python -m unittest discover -s tests -v
+```

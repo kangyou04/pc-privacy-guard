@@ -1,0 +1,42 @@
+<!-- PC Privacy Guard 전용 경량 Microsoft Sysmon 설정 파일 -->
+<!-- 설치(관리자 PowerShell): Sysmon64.exe -accepteula -i sysmon-privacy-config.xml -->
+<!-- 제거(관리자 PowerShell): Sysmon64.exe -u -->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <EventFiltering>
+    <!-- 1. 의심 스크립트·인코딩 명령 실행 감시 -->
+    <RuleGroup name="ProcessCreate" groupRelation="or">
+      <ProcessCreate onmatch="include">
+        <Image condition="end with">powershell.exe</Image>
+        <Image condition="end with">pwsh.exe</Image>
+        <Image condition="end with">cmd.exe</Image>
+        <Image condition="end with">wscript.exe</Image>
+        <Image condition="end with">cscript.exe</Image>
+        <Image condition="end with">mshta.exe</Image>
+        <Image condition="end with">curl.exe</Image>
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- 3. 0.1초 초단기 외부 네트워크 연결(TCP/UDP) 감시 -->
+    <RuleGroup name="NetworkConnect" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <DestinationIp condition="begin with">127.</DestinationIp>
+        <DestinationIp condition="begin with">10.</DestinationIp>
+        <DestinationIp condition="begin with">192.168.</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- 11. 압축 파일 및 민감 키 파일 생성 감시 -->
+    <RuleGroup name="FileCreate" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename condition="end with">.zip</TargetFilename>
+        <TargetFilename condition="end with">.7z</TargetFilename>
+        <TargetFilename condition="end with">.rar</TargetFilename>
+        <TargetFilename condition="end with">.env</TargetFilename>
+        <TargetFilename condition="end with">.pem</TargetFilename>
+        <TargetFilename condition="end with">.key</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

@@ -1,0 +1,1925 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PC Privacy Guard — 실시간 보안 감시</title>
+  <style>
+    :root {
+      --bg: #090d12;
+      --surface: #111720;
+      --surface-2: #17202c;
+      --surface-hover: #1c2736;
+      --border: #233042;
+      --border-strong: #32445c;
+      --text: #edf2f7;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-strong: #0284c7;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --radius: 12px;
+      --radius-sm: 8px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Malgun Gothic", "Hiragino Sans", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.06), transparent 42%), var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 28px;
+      background: rgba(17, 23, 32, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(34, 197, 94, 0.22));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+    }
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+    label.toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      color: var(--text);
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 28px 56px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    @media (max-width: 1080px) {
+      .stats { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    }
+    .stat-card {
+      position: relative;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      cursor: pointer;
+      transition: border-color 0.16s ease, transform 0.14s ease, background 0.16s ease, box-shadow 0.16s ease;
+      overflow: hidden;
+    }
+    .stat-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: transparent;
+      transition: background 0.16s ease;
+    }
+    .stat-card:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-hover);
+      transform: translateY(-1px);
+    }
+    .stat-card.selected {
+      border-color: rgba(56, 189, 248, 0.7);
+      background: var(--surface-2);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+    }
+    .stat-card.selected::before {
+      background: var(--accent);
+    }
+    .stat-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .stat-value {
+      font-size: 28px;
+      font-weight: 700;
+      margin-top: 6px;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+    .stat-value.alert { color: var(--danger); }
+    .stat-value.ok { color: var(--ok); }
+    .stat-hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .tabs {
+      display: inline-flex;
+      gap: 6px;
+      margin-bottom: 18px;
+      padding: 5px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      padding: 8px 15px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+    .tab-btn.active {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border-strong);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      margin-bottom: 18px;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2);
+    }
+    .card h2 {
+      margin: 0 0 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(35, 48, 66, 0.75);
+      font-size: 15.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .sub-panel {
+      background: rgba(9, 13, 18, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .form-panel {
+      background: rgba(9, 13, 18, 0.45);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-top: 8px;
+    }
+    .form-actions {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding-top: 2px;
+    }
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12.5px;
+      white-space: nowrap;
+      background: rgba(255, 255, 255, 0.015);
+    }
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.025);
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .badge-ok { background: rgba(34, 197, 94, 0.15); color: #4ade80; }
+    .badge-warn { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+    .badge-alert { background: rgba(239, 68, 68, 0.16); color: #f87171; }
+    .badge-muted { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 7px 13px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+    .btn:hover { border-color: var(--accent); background: var(--surface-hover); }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: var(--accent-strong);
+      border-color: var(--accent-strong);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .btn-primary:hover { background: #0369a1; border-color: var(--accent); }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.55);
+      color: #fca5a5;
+      font-weight: 600;
+    }
+    .btn-danger:hover {
+      background: rgba(239, 68, 68, 0.26);
+      border-color: #f87171;
+      color: #ffffff;
+    }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px 14px;
+      align-items: end;
+      margin-bottom: 10px;
+    }
+    .field { min-width: 0; }
+    .field label {
+      display: block;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 5px;
+      font-weight: 500;
+    }
+    input[type="text"], input[type="password"], select {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    input[type="text"]:focus, input[type="password"]:focus, select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+    }
+    .checks {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      min-height: 36px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+    .presets span { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
+    .empty { color: var(--muted); font-size: 13px; padding: 14px 2px; }
+    .toast-bar {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: var(--surface-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 11px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      display: none;
+      z-index: 99;
+    }
+    .mono {
+      font-family: Consolas, "SFMono-Regular", monospace;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .actions-cell {
+      display: flex;
+      gap: 6px;
+      flex-wrap: nowrap;
+      white-space: nowrap;
+      align-items: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-icon"><span class="pulse"></span></span>
+      <span>PC Privacy Guard</span>
+    </div>
+    <div class="header-controls">
+      <select id="lang-select" style="width:auto; padding:4px 8px; font-size:12px;" aria-label="Language">
+        <option value="ko">한국어</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="zh">中文</option>
+        <option value="es">Español</option>
+      </select>
+      <button type="button" class="btn btn-sm" onclick="openDesktopWidget()" data-i18n="btn_widget">미니 위젯 열기</button>
+      <button type="button" class="btn btn-sm" onclick="openTrayIcon()" data-i18n="btn_tray">하단 트레이 배치</button>
+      <label class="toggle">
+        <input type="checkbox" id="toggle-toast" checked />
+        <span data-i18n="toast_label">Windows 알림 팝업</span>
+      </label>
+      <span id="last-scan">스캔 대기 중...</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="stats">
+      <div class="stat-card selected" data-jump="live">
+        <div class="stat-label" data-i18n="stat_mic">현재 마이크 사용 중</div>
+        <div class="stat-value" id="stat-mic">0</div>
+        <div class="stat-hint" data-i18n="hint_detail">클릭해서 상세 보기</div>
+      </div>
+      <div class="stat-card" data-jump="live">
+        <div class="stat-label" data-i18n="stat_cam">현재 카메라 사용 중</div>
+        <div class="stat-value" id="stat-cam">0</div>
+        <div class="stat-hint" data-i18n="hint_detail">클릭해서 상세 보기</div>
+      </div>
+      <div class="stat-card" data-jump="network">
+        <div class="stat-label" data-i18n="stat_net">활성 외부 네트워크 연결</div>
+        <div class="stat-value" id="stat-net">0</div>
+        <div class="stat-hint" data-i18n="hint_net">클릭해서 연결 목록 보기</div>
+      </div>
+      <div class="stat-card" data-jump="security">
+        <div class="stat-label" data-i18n="stat_upload">외부 업로드 (최근 10초)</div>
+        <div class="stat-value ok" id="stat-upload">0 MB</div>
+        <div class="stat-hint" id="stat-upload-rate">0 KB/s</div>
+      </div>
+      <div class="stat-card" data-jump="allowlist">
+        <div class="stat-label" data-i18n="stat_rules">등록된 허용 앱 / 웹</div>
+        <div class="stat-value ok" id="stat-rules">0 / 0</div>
+        <div class="stat-hint" data-i18n="hint_rules">클릭해서 허용 관리</div>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="live" data-i18n="tab_live">실시간 감시</button>
+      <button class="tab-btn" data-tab="allowlist" data-i18n="tab_allow">허용 앱 · 허용 웹 관리</button>
+      <button class="tab-btn" data-tab="security" data-i18n="tab_security">파일 유출 · 시작프로그램</button>
+      <button class="tab-btn" data-tab="timeline" data-i18n="tab_timeline">이벤트 타임라인</button>
+    </nav>
+
+    <!-- 1. 실시간 감시 -->
+    <section class="panel active" id="panel-live">
+      <div class="card">
+        <h2 data-i18n="card_live_dev">실시간 마이크 · 카메라 점유 현황</h2>
+        <div id="live-devices-container" class="empty">현재 마이크나 카메라를 사용 중인 앱이 없습니다.</div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="card_recent_alerts">최근 미허용 경고 (알림 발생 건)</h2>
+        <div id="recent-alerts-container" class="empty">최근 미허용 경고가 없습니다.</div>
+      </div>
+    </section>
+
+    <!-- 2. 허용 앱 / 허용 웹 관리 -->
+    <section class="panel" id="panel-allowlist">
+      <div class="card">
+        <h2 data-i18n="card_allow_apps">허용 앱 관리 (게임 · AI 데스크톱 앱 · 음성 채팅)</h2>
+        <div id="allowed-apps-list" style="margin-bottom:14px;"></div>
+        <div class="presets">
+          <span data-i18n="quick_add">빠른 추가:</span>
+          <button class="btn btn-sm" onclick="quickAddApp('discord.exe', 'Discord', true, false, true)">+ Discord (Mic)</button>
+          <button class="btn btn-sm" onclick="quickAddApp('steam.exe', 'Steam', true, false, true)">+ Steam (Mic)</button>
+          <button class="btn btn-sm" onclick="quickAddApp('obs64.exe', 'OBS Studio', true, true, true)">+ OBS (Mic·Cam)</button>
+          <button class="btn btn-sm" onclick="quickAddApp('chatgpt.exe', 'ChatGPT', true, false, true)">+ ChatGPT (Mic)</button>
+          <button class="btn btn-sm" onclick="quickAddApp('kakaotalk.exe', 'KakaoTalk', true, false, true)">+ KakaoTalk (Mic)</button>
+        </div>
+        <form id="form-add-app" class="form-grid form-panel">
+          <div class="field" style="grid-column: span 2;">
+            <label style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span data-i18n="lbl_pick_app">실행 중인 앱 · 최근 사용 앱에서 선택</span>
+              <button type="button" class="btn btn-sm" onclick="refreshRunningApps(true)" data-i18n="btn_refresh_apps">목록 새로고침</button>
+            </label>
+            <select id="app-picker">
+              <option value="">-- ... --</option>
+            </select>
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_exe_name">실행 파일명 (자동 입력 또는 직접 입력)</label>
+            <input type="text" id="app-name" placeholder="discord.exe" required />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_display_name">표시 이름 (선택)</label>
+            <input type="text" id="app-display" placeholder="Discord" />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_allow_scope">허용 항목</label>
+            <div class="checks">
+              <label><input type="checkbox" id="app-mic" checked /> <span data-i18n="w_mic">마이크</span></label>
+              <label><input type="checkbox" id="app-cam" /> <span data-i18n="w_cam">카메라</span></label>
+              <label><input type="checkbox" id="app-net" checked /> <span data-i18n="w_net">네트워크</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_note">메모 (선택)</label>
+            <input type="text" id="app-note" placeholder="Discord / AI" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" data-i18n="btn_save_app">허용 앱 저장</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="card_allow_webs">허용 웹 관리 (브라우저 AI · 화상회의 · 음성 웹)</h2>
+        <div id="allowed-webs-list" style="margin-bottom:14px;"></div>
+        <div class="presets">
+          <span data-i18n="quick_add">빠른 추가:</span>
+          <button class="btn btn-sm" onclick="quickAddWeb('chatgpt.com', true, false, true, 'AI Voice')">+ chatgpt.com</button>
+          <button class="btn btn-sm" onclick="quickAddWeb('gemini.google.com', true, false, true, 'Gemini')">+ gemini.google.com</button>
+          <button class="btn btn-sm" onclick="quickAddWeb('claude.ai', true, false, true, 'Claude')">+ claude.ai</button>
+          <button class="btn btn-sm" onclick="quickAddWeb('discord.com', true, false, true, 'Discord Web')">+ discord.com</button>
+          <button class="btn btn-sm" onclick="quickAddWeb('meet.google.com', true, true, true, 'Video Call')">+ meet.google.com</button>
+          <button class="btn btn-sm" onclick="quickAddWeb('zoom.us', true, true, true, 'Zoom')">+ zoom.us</button>
+        </div>
+        <form id="form-add-web" class="form-grid form-panel">
+          <div class="field" style="grid-column: span 2;">
+            <label data-i18n="lbl_web_url">웹사이트 링크(URL) 붙여넣기 또는 도메인 입력</label>
+            <input type="text" id="web-domain" placeholder="https://chatgpt.com/c/... or gemini.google.com" required />
+            <div id="web-domain-preview" style="font-size:11px; color:var(--muted); margin-top:4px;" data-i18n="web_url_hint">전체 주소(https://...)를 그대로 붙여넣어도 도메인만 자동 추출됩니다.</div>
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_allow_scope">허용 항목</label>
+            <div class="checks">
+              <label><input type="checkbox" id="web-mic" checked /> <span data-i18n="w_mic">마이크</span></label>
+              <label><input type="checkbox" id="web-cam" /> <span data-i18n="w_cam">카메라</span></label>
+              <label><input type="checkbox" id="web-net" checked /> <span data-i18n="w_net">네트워크</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_note">메모 (선택)</label>
+            <input type="text" id="web-note" placeholder="AI Voice" />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" data-i18n="btn_save_web">허용 웹 저장</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="card_allow_lan">허용 사내 IP 관리 (신뢰하는 회사 서버 · IT 관리자 PC)</h2>
+        <div id="allowed-lan-ips-list" style="margin-bottom:14px;"></div>
+        <form id="form-add-lan-ip" class="form-grid">
+          <div class="field">
+            <label data-i18n="lbl_lan_ip">사내 사설 IP (예: 192.168.10.2)</label>
+            <input type="text" id="lan-ip" placeholder="192.168.10.2" required />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_folder_alias">별칭 (선택)</label>
+            <input type="text" id="lan-label" placeholder="IT Admin / File Server" />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_note">메모 (선택)</label>
+            <input type="text" id="lan-note" placeholder="Backup Server" />
+          </div>
+          <div class="field">
+            <button type="submit" class="btn btn-primary" style="width:100%" data-i18n="btn_save_lan">허용 사내 IP 저장</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 2.5. 파일 유출 · 시작프로그램 감시 -->
+    <section class="panel" id="panel-security">
+      <div class="card">
+        <h2 data-i18n="card_desktop">위젯 · 작업표시줄 하단 트레이 · Windows 자동 실행</h2>
+        <div id="autostart-guide-box" style="font-size:12px; color:var(--text); background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:12px;" data-i18n="autostart_guide">
+          💡 사용자 선택 안내: 부팅할 때마다 자동 실행을 원하시면 아래 Windows 부팅 시 자동 실행 (트레이 + 미니 위젯) 체크박스를 켜두세요. 원하지 않으시면 꺼둔 상태로 두시고, 필요할 때만 수동으로 실행하시면 됩니다.
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px;">
+          <button type="button" class="btn btn-primary" onclick="openDesktopWidget()" data-i18n="btn_open_widget_big">우측 하단 미니 위젯 열기</button>
+          <button type="button" class="btn" onclick="openTrayIcon()" data-i18n="btn_open_tray_big">작업표시줄 트레이 아이콘 배치</button>
+          <button type="button" class="btn btn-danger" onclick="testWidgetBlink()" data-i18n="btn_test_blink">위젯 레드 깜빡임 테스트 (6초)</button>
+          <label class="toggle" style="margin-left:6px;">
+            <input type="checkbox" id="toggle-autostart" />
+            <span data-i18n="autostart_label">Windows 부팅 시 자동 실행 (트레이 + 미니 위젯)</span>
+          </label>
+        </div>
+        <div id="autostart-status-text" style="font-size:12px; color:var(--muted);">
+          자동 실행 상태 확인 중...
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span data-i18n="card_sysmon">Microsoft Sysmon 커널급 정밀 감시 연동</span> <span id="sysmon-badge" class="badge badge-muted">...</span></h2>
+        <div id="sysmon-guide" style="font-size:12px; color:var(--muted); line-height:1.6;"></div>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="card_usb_lan">USB 이동식 디스크 · 사내망(LAN) 다른 PC 접속 감시</h2>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:14px;">
+          <div class="sub-panel">
+            <div style="font-size:12.5px; color:var(--muted); margin-bottom:6px; font-weight:600;" data-i18n="sub_usb">연결된 USB 이동식 디스크 (파일 복사 즉시 경보)</div>
+            <div id="usb-drives-list" class="empty"></div>
+          </div>
+          <div class="sub-panel">
+            <div style="font-size:12.5px; color:var(--muted); margin-bottom:6px; font-weight:600;" data-i18n="sub_lan">사내망(LAN) 다른 PC 인바운드 접속 (RDP · SMB · SSH)</div>
+            <div id="lan-inbound-list" class="empty"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span data-i18n="card_usb_approval">관리자 승인 기반 USB 쓰기 제어 (부서 반출 승인)</span> <span id="usb-approval-badge" class="badge badge-muted">...</span></h2>
+        <div id="usb-approval-status" style="font-size:12.5px; color:var(--muted); margin-bottom:12px;"></div>
+        <div id="usb-pin-setup-box" class="form-grid form-panel" style="max-width:520px; display:none;">
+          <div class="field">
+            <label data-i18n="lbl_new_pin">관리자 승인 PIN 최초 설정 (4~32자)</label>
+            <input type="password" id="usb-new-pin" placeholder="****" />
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary" onclick="saveUsbPin()" data-i18n="btn_set_pin">관리자 PIN 설정</button>
+          </div>
+        </div>
+        <form id="form-usb-approve" class="form-grid form-panel" style="display:none;">
+          <div class="field">
+            <label data-i18n="lbl_dept">요청 부서 / 담당자</label>
+            <input type="text" id="usb-dept" placeholder="Design / Dev" required />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_reason">반출 사유</label>
+            <input type="text" id="usb-reason" placeholder="Client delivery" required />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_duration">승인 시간</label>
+            <select id="usb-minutes">
+              <option value="10">10 min</option>
+              <option value="30">30 min</option>
+              <option value="60">60 min</option>
+            </select>
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_admin_pin">관리자 PIN</label>
+            <input type="password" id="usb-pin" placeholder="****" required />
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" data-i18n="btn_usb_approve">USB 쓰기 승인</button>
+            <button type="button" class="btn btn-danger" onclick="lockUsbNow()" data-i18n="btn_usb_lock">즉시 잠금</button>
+            <button type="button" class="btn" onclick="toggleChangePinBox()" data-i18n="btn_change_pin">PIN 변경</button>
+          </div>
+        </form>
+        <div id="usb-pin-change-box" class="form-grid form-panel" style="max-width:640px; display:none; margin-top:10px;">
+          <div class="field">
+            <label data-i18n="lbl_old_pin">기존 관리자 PIN</label>
+            <input type="password" id="usb-old-pin" placeholder="****" />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_new_pin_change">새 관리자 PIN (4~32자)</label>
+            <input type="password" id="usb-change-new-pin" placeholder="****" />
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary" onclick="changeUsbPin()" data-i18n="btn_apply_pin">PIN 변경 저장</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span data-i18n="card_usb_audit">USB 파일 반출 세부 기록 (시각 · 파일명 · 용량 · 승인 여부)</span>
+          <span style="display:flex; gap:6px; align-items:center;">
+            <a href="/api/usb/transfers.csv" class="btn btn-sm" style="text-decoration:none;" data-i18n="btn_export_csv">CSV 내보내기</a>
+            <button type="button" class="btn btn-sm" onclick="clearUsbTransfers()" data-i18n="btn_clear_log">로그 비우기</button>
+          </span>
+        </h2>
+        <div id="usb-transfers-list"></div>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="card_upload_cfg">대량 업로드(유출 징후) 경보 설정</h2>
+        <div class="form-grid" style="max-width:540px;">
+          <div class="field">
+            <label data-i18n="lbl_upload_mb">10초 누적 업로드 경보 기준 (MB)</label>
+            <input type="text" id="upload-threshold" value="20" placeholder="20" />
+          </div>
+          <div class="field">
+            <button type="button" class="btn btn-primary" style="width:100%" onclick="saveUploadThreshold()" data-i18n="btn_save_threshold">임계치 저장</button>
+          </div>
+        </div>
+        <div style="font-size:12px; color:var(--muted);" data-i18n="upload_cfg_desc">
+          민감 폴더에서 압축 파일 생성·키 파일 변경·대량 변동이 발생한 직후 외부 업로드가 임계치를 넘으면 [파일 외부 유출 의심] 긴급 알림이 발생합니다.
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="card_folders">감시 중인 민감 폴더 (실시간 이벤트 · 압축 생성 · 키 파일 변경 · 대량 변조 감시)</h2>
+        <form id="form-add-folder" class="form-grid">
+          <div class="field" style="grid-column: span 2;">
+            <label data-i18n="lbl_folder_path">폴더 전체 경로 (예: C:\Users\USER\Documents)</label>
+            <input type="text" id="folder-path" placeholder="C:\Users\USER\Documents" required />
+          </div>
+          <div class="field">
+            <label data-i18n="lbl_folder_alias">별칭 (선택)</label>
+            <input type="text" id="folder-label" placeholder="Documents" />
+          </div>
+          <div class="field">
+            <button type="submit" class="btn btn-primary" style="width:100%" data-i18n="btn_add_folder">감시 폴더 추가</button>
+          </div>
+        </form>
+        <div id="watched-folders-list"></div>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="card_startup">Windows 시작프로그램 감시 현황 (신규 등록·변조 시 자동 경보)</h2>
+        <div id="startup-items-list"></div>
+      </div>
+    </section>
+
+    <!-- 3. 이벤트 타임라인 -->
+    <section class="panel" id="panel-timeline">
+      <div class="card">
+        <h2>
+          <span data-i18n="card_timeline">감시 이벤트 타임라인</span>
+          <span style="display:flex; gap:8px; align-items:center;">
+            <select id="filter-cat" style="width:auto">
+              <option value="all" data-i18n="opt_all">전체 카테고리</option>
+              <option value="exfiltration" data-i18n="opt_exfil">파일 유출 의심</option>
+              <option value="usb" data-i18n="opt_usb">USB 반출/연결</option>
+              <option value="lan_inbound" data-i18n="opt_lan">사내망(LAN) 접속</option>
+              <option value="file" data-i18n="opt_file">민감 폴더</option>
+              <option value="startup" data-i18n="opt_startup">시작프로그램</option>
+              <option value="mic" data-i18n="w_mic">마이크</option>
+              <option value="camera" data-i18n="w_cam">카메라</option>
+              <option value="network" data-i18n="w_net">네트워크</option>
+              <option value="action" data-i18n="opt_action">차단/조치</option>
+            </select>
+            <label style="font-size:12px; color:var(--muted); display:inline-flex; gap:4px; align-items:center;">
+              <input type="checkbox" id="filter-suppressed" checked /> <span data-i18n="lbl_inc_sup">허용됨 포함</span>
+            </label>
+            <button class="btn btn-sm" onclick="clearEvents()" data-i18n="btn_clear_log">로그 비우기</button>
+          </span>
+        </h2>
+        <div id="timeline-container"></div>
+      </div>
+    </section>
+
+    <!-- 4. 외부 네트워크 상세 -->
+    <section class="panel" id="panel-network">
+      <div class="card">
+        <h2 data-i18n="card_network">현재 활성 외부 네트워크 연결 (TCP · UDP 공인 IP 기준)</h2>
+        <div id="network-container"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-bar" id="toast-bar"></div>
+
+  <script>
+    const GUARD_CSRF_TOKEN = '__GUARD_CSRF_TOKEN__';
+    const I18N = {
+      ko: {
+        btn_widget: '미니 위젯 열기', btn_tray: '하단 트레이 배치', toast_label: 'Windows 알림 팝업',
+        stat_mic: '현재 마이크 사용 중', stat_cam: '현재 카메라 사용 중', stat_net: '활성 외부 네트워크 연결',
+        stat_upload: '외부 업로드 (최근 10초)', stat_rules: '등록된 허용 앱 / 웹',
+        hint_detail: '클릭해서 상세 보기', hint_net: '클릭해서 연결 목록 보기', hint_rules: '클릭해서 허용 관리',
+        tab_live: '실시간 감시', tab_allow: '허용 앱 · 허용 웹 관리', tab_security: '파일 유출 · 시작프로그램', tab_timeline: '이벤트 타임라인',
+        card_live_dev: '실시간 마이크 · 카메라 점유 현황', card_recent_alerts: '최근 미허용 경고 (알림 발생 건)',
+        card_allow_apps: '허용 앱 관리 (게임 · AI 데스크톱 앱 · 음성 채팅)', card_allow_webs: '허용 웹 관리 (브라우저 AI · 화상회의 · 음성 웹)',
+        card_desktop: '위젯 · 작업표시줄 하단 트레이 · Windows 자동 실행',
+        autostart_guide: '💡 사용자 선택 안내: 부팅할 때마다 자동 실행을 원하시면 아래 Windows 부팅 시 자동 실행 (트레이 + 미니 위젯) 체크박스를 켜두세요. 원하지 않으시면 꺼둔 상태로 두시고, 필요할 때만 수동으로 실행하시면 됩니다.',
+        btn_open_widget_big: '우측 하단 미니 위젯 열기', btn_open_tray_big: '작업표시줄 트레이 아이콘 배치',
+        btn_test_blink: '위젯 레드 깜빡임 테스트 (6초)', autostart_label: 'Windows 부팅 시 자동 실행 (트레이 + 미니 위젯)',
+        card_upload_cfg: '대량 업로드(유출 징후) 경보 설정',
+        card_folders: '감시 중인 민감 폴더 (실시간 이벤트 · 압축 생성 · 키 파일 변경 · 대량 변조 감시)',
+        card_startup: 'Windows 시작프로그램 감시 현황 (신규 등록·변조 시 자동 경보)',
+        card_network: '현재 활성 외부 네트워크 연결 (TCP · UDP 공인 IP 기준)',
+        card_sysmon: 'Microsoft Sysmon 커널급 정밀 감시 연동',
+        card_timeline: '감시 이벤트 타임라인',
+        quick_add: '빠른 추가:', lbl_pick_app: '실행 중인 앱 · 최근 사용 앱에서 선택', btn_refresh_apps: '목록 새로고침',
+        lbl_exe_name: '실행 파일명 (자동 입력 또는 직접 입력)', lbl_display_name: '표시 이름 (선택)', lbl_allow_scope: '허용 항목',
+        w_mic: '마이크', w_cam: '카메라', w_net: '네트워크', lbl_note: '메모 (선택)',
+        btn_save_app: '허용 앱 저장', lbl_web_url: '웹사이트 링크(URL) 붙여넣기 또는 도메인 입력',
+        web_url_hint: '전체 주소(https://...)를 그대로 붙여넣어도 도메인만 자동 추출됩니다.', btn_save_web: '허용 웹 저장',
+        lbl_upload_mb: '10초 누적 업로드 경보 기준 (MB)', btn_save_threshold: '임계치 저장',
+        upload_cfg_desc: '민감 폴더에서 압축 파일 생성·키 파일 변경·대량 변동이 발생한 직후 외부 업로드가 임계치를 넘으면 [파일 외부 유출 의심] 긴급 알림이 발생합니다.',
+        lbl_folder_path: '폴더 전체 경로 (예: C:\\Users\\USER\\Documents)', lbl_folder_alias: '별칭 (선택)', btn_add_folder: '감시 폴더 추가',
+        opt_all: '전체 카테고리', opt_exfil: '파일 유출 의심', opt_file: '민감 폴더', opt_startup: '시작프로그램', opt_action: '차단/조치',
+        lbl_inc_sup: '허용됨 포함', btn_clear_log: '로그 비우기', last_scan: '최근 스캔: ',
+        empty_dev: '현재 마이크나 카메라를 사용 중인 앱이 없습니다.', empty_alerts: '최근 보안 경고가 없습니다.',
+        empty_net: '현재 감지된 외부 네트워크 연결이 없습니다.', empty_apps: '등록된 허용 앱이 없습니다.',
+        empty_webs: '등록된 허용 웹이 없습니다.', empty_events: '기록된 이벤트가 없습니다.',
+        empty_folders: '등록된 감시 폴더가 없습니다.', empty_startup: '감지된 시작프로그램 항목이 없습니다.',
+        th_device: '장치', th_app: '앱', th_context: '웹 / 컨텍스트', th_status: '상태', th_action: '조치',
+        th_proc: '프로세스', th_proto: '프로토콜', th_target: '외부 대상', th_scope: '허용 범위', th_note: '메모',
+        th_delete: '삭제', th_domain: '도메인', th_time: '시각', th_cat: '분류', th_detail: '상세',
+        th_alias: '별칭', th_path: '경로', th_loc: '위치', th_name: '항목명', th_cmd: '실행 명령',
+        b_allowed: '허용됨', b_unallowed: '미허용 감지', b_alert: '알림', b_unreg: '미등록',
+        b_watching: '감시 중', b_missing: '경로 없음', b_bgtab: '백그라운드/미확인 탭',
+        act_allow_app: '앱 허용', act_allow_web: '웹 허용', act_allow_net: '네트워크 허용',
+        act_kill: '즉시 강제 종료', act_fw: '방화벽 차단', act_del: '삭제',
+        auto_on: '자동 실행 켜짐 — 부팅 시 검은 창 없이 우측 하단 트레이와 미니 위젯이 자동 배치됩니다.',
+        auto_off: '자동 실행 꺼짐 — 원하실 때 위 체크박스를 켜면 Windows 시작프로그램에 등록됩니다.',
+        sysmon_on: '커널 연동 활성', sysmon_off: '미설치 (기본 모드)',
+        sysmon_on_desc: 'Microsoft Sysmon 이벤트 채널과 실시간 연동 중입니다. 0.1초 초단기 외부 연결·의심 스크립트 실행·압축파일 생성을 커널 수준으로 감시합니다.',
+        sysmon_off_desc: '현재 기본 유저모드로 동작 중입니다. 커널급 초단기 통신 감시는 선택 사항입니다.',
+        msg_toast_on: 'Windows 알림 팝업을 켰습니다.', msg_toast_off: 'Windows 알림 팝업을 껐습니다.',
+        msg_domain_preview: '저장될 도메인: ', msg_load_fail: '-- 목록 불러오기 실패 --',
+        msg_apps_loaded: '실행 중·이력 앱 불러옴: ', msg_saved_app: '허용 앱 저장됨: ', msg_saved_web: '허용 웹 저장됨: ',
+        msg_save_fail: '저장 실패', msg_deleted_rule: '허용 규칙을 삭제했습니다.',
+        msg_confirm_fw: '외부 통신을 Windows 방화벽으로 차단할까요? (관리자 권한 필요)',
+        msg_confirm_kill: '프로세스를 즉시 강제 종료할까요?', msg_done: '처리 완료',
+        msg_cleared: '이벤트 로그를 비웠습니다.', msg_folder_added: '감시 폴더 추가됨: ',
+        msg_folder_del: '감시 폴더에서 제외했습니다.', msg_invalid_mb: '0.5 이상의 숫자(MB)를 입력해 주세요.',
+        msg_mb_saved: '업로드 경보 기준 저장됨 (MB/10s): ',
+        card_usb_lan: 'USB 이동식 디스크 · 사내망(LAN) 다른 PC 접속 감시',
+        sub_usb: '연결된 USB 이동식 디스크 (파일 복사 즉시 경보)',
+        sub_lan: '사내망(LAN) 다른 PC 인바운드 접속 (RDP · SMB · SSH)',
+        opt_usb: 'USB 반출/연결', opt_lan: '사내망(LAN) 접속',
+        empty_usb: '현재 연결된 USB 이동식 디스크가 없습니다.', empty_lan: '현재 사내 다른 PC의 인바운드 접속이 없습니다.',
+        card_allow_lan: '허용 사내 IP 관리 (신뢰하는 회사 서버 · IT 관리자 PC)', lbl_lan_ip: '사내 사설 IP (예: 192.168.10.2)',
+        btn_save_lan: '허용 사내 IP 저장', empty_lan_rules: '등록된 허용 사내 IP가 없습니다.',
+        card_usb_approval: '관리자 승인 기반 USB 쓰기 제어 (부서 반출 승인)', lbl_new_pin: '관리자 승인 PIN 최초 설정 (4~32자)',
+        btn_set_pin: '관리자 PIN 설정', lbl_dept: '요청 부서 / 담당자', lbl_reason: '반출 사유', lbl_duration: '승인 시간',
+        lbl_admin_pin: '관리자 PIN', btn_usb_approve: 'USB 쓰기 승인', btn_usb_lock: '즉시 잠금',
+        usb_st_approved: '승인 중', usb_st_locked: '잠금 / 승인 대기',
+        usb_desc_locked: '현재 미승인 USB 쓰기는 차단·경보됩니다. 부서 반출 시 관리자 PIN으로 일시 승인하세요. (관리자 권한 실행 시 OS 레벨 WriteProtect 적용)',
+        usb_desc_approved: '일시 승인 활성 — 남은 시간: ',
+        card_usb_audit: 'USB 파일 반출 세부 기록 (시각 · 파일명 · 용량 · 승인 여부)', btn_export_csv: 'CSV 내보내기',
+        th_drive: 'USB 드라이브', th_filename: '파일명 / 경로', th_size: '용량', th_approval: '승인 / 사유',
+        empty_usb_log: '기록된 USB 파일 복사 내역이 없습니다.',
+        btn_change_pin: 'PIN 변경', lbl_old_pin: '기존 관리자 PIN', lbl_new_pin_change: '새 관리자 PIN (4~32자)', btn_apply_pin: 'PIN 변경 저장',
+      },
+      en: {
+        btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
+        stat_mic: 'Active Microphone', stat_cam: 'Active Camera', stat_net: 'External Connections',
+        stat_upload: 'Outbound Upload (10s)', stat_rules: 'Allowed Apps / Webs',
+        hint_detail: 'Click to inspect', hint_net: 'Click to view connections', hint_rules: 'Click to manage allowlist',
+        tab_live: 'Live Monitor', tab_allow: 'Allowed Apps & Webs', tab_security: 'File Leak & Startup', tab_timeline: 'Event Timeline',
+        card_live_dev: 'Live Microphone & Camera Usage', card_recent_alerts: 'Recent Unallowed Alerts',
+        card_allow_apps: 'Allowed Apps (Games · AI Desktop Apps · Voice Chat)', card_allow_webs: 'Allowed Websites (AI Web · Video Calls)',
+        card_desktop: 'Widget · Taskbar System Tray · Windows Auto-Start',
+        autostart_guide: '💡 Optional Auto-Start: Turn on the checkbox below if you want PC Privacy Guard to launch automatically on Windows startup (Tray + Mini Widget). Leave it off to run manually only when needed.',
+        btn_open_widget_big: 'Open Floating Mini Widget', btn_open_tray_big: 'Place Taskbar Tray Icon',
+        btn_test_blink: 'Test Red Blink Alert (6s)', autostart_label: 'Auto-start on Windows boot (Tray + Mini Widget)',
+        card_upload_cfg: 'Upload Spike (Exfiltration) Alert Threshold',
+        card_folders: 'Watched Sensitive Folders (Real-time Events · Archives · Key Files · Mass Changes)',
+        card_startup: 'Windows Startup Persistence Monitor (Auto-alert on New/Modified Entries)',
+        card_network: 'Active External Network Connections (TCP · UDP Public IPs)',
+        card_sysmon: 'Microsoft Sysmon Kernel-Level Integration',
+        card_timeline: 'Security Event Timeline',
+        quick_add: 'Quick Add:', lbl_pick_app: 'Pick from Running / Recent Apps', btn_refresh_apps: 'Refresh List',
+        lbl_exe_name: 'Executable Name (Auto-filled or Manual)', lbl_display_name: 'Display Name (Optional)', lbl_allow_scope: 'Allowed Permissions',
+        w_mic: 'Mic', w_cam: 'Camera', w_net: 'Network', lbl_note: 'Note (Optional)',
+        btn_save_app: 'Save Allowed App', lbl_web_url: 'Paste Website URL or Enter Domain',
+        web_url_hint: 'Pasting a full URL (https://...) automatically extracts the domain.', btn_save_web: 'Save Allowed Web',
+        lbl_upload_mb: '10s Upload Spike Alert Threshold (MB)', btn_save_threshold: 'Save Threshold',
+        upload_cfg_desc: 'Triggers an urgent [Possible File Exfiltration] alert if an upload spike follows sensitive folder archive/key activity.',
+        lbl_folder_path: 'Folder Full Path (e.g. C:\\Users\\USER\\Documents)', lbl_folder_alias: 'Alias (Optional)', btn_add_folder: 'Add Watched Folder',
+        opt_all: 'All Categories', opt_exfil: 'File Exfiltration', opt_file: 'Sensitive Folder', opt_startup: 'Startup', opt_action: 'Actions',
+        lbl_inc_sup: 'Include Allowed', btn_clear_log: 'Clear Logs', last_scan: 'Last scan: ',
+        empty_dev: 'No apps are currently using the microphone or camera.', empty_alerts: 'No recent security alerts.',
+        empty_net: 'No active external network connections detected.', empty_apps: 'No allowed apps registered.',
+        empty_webs: 'No allowed websites registered.', empty_events: 'No events recorded yet.',
+        empty_folders: 'No watched folders configured.', empty_startup: 'No startup entries detected.',
+        th_device: 'Device', th_app: 'App', th_context: 'Web / Context', th_status: 'Status', th_action: 'Actions',
+        th_proc: 'Process', th_proto: 'Proto', th_target: 'Remote Target', th_scope: 'Scope', th_note: 'Note',
+        th_delete: 'Delete', th_domain: 'Domain', th_time: 'Time', th_cat: 'Category', th_detail: 'Detail',
+        th_alias: 'Alias', th_path: 'Path', th_loc: 'Location', th_name: 'Name', th_cmd: 'Command',
+        b_allowed: 'Allowed', b_unallowed: 'Unallowed', b_alert: 'Alert', b_unreg: 'Unlisted',
+        b_watching: 'Watching', b_missing: 'Not Found', b_bgtab: 'Background / Unknown Tab',
+        act_allow_app: 'Allow App', act_allow_web: 'Allow Web', act_allow_net: 'Allow Net',
+        act_kill: 'Force Kill', act_fw: 'Block FW', act_del: 'Delete',
+        auto_on: 'Auto-start ON — Launches silently to taskbar tray & mini widget on Windows boot.',
+        auto_off: 'Auto-start OFF — Enable the checkbox above to register on Windows startup.',
+        sysmon_on: 'Kernel Active', sysmon_off: 'Not Installed (Standard Mode)',
+        sysmon_on_desc: 'Connected to Microsoft Sysmon event channel for kernel-level short-lived network & script monitoring.',
+        sysmon_off_desc: 'Running in standard user mode. Microsoft Sysmon integration is optional.',
+        msg_toast_on: 'Windows toast notifications enabled.', msg_toast_off: 'Windows toast notifications disabled.',
+        msg_domain_preview: 'Domain to save: ', msg_load_fail: '-- Failed to load list --',
+        msg_apps_loaded: 'Loaded apps: ', msg_saved_app: 'Saved allowed app: ', msg_saved_web: 'Saved allowed web: ',
+        msg_save_fail: 'Save failed', msg_deleted_rule: 'Deleted allowlist rule.',
+        msg_confirm_fw: 'Block outbound traffic in Windows Firewall? (Admin required)',
+        msg_confirm_kill: 'Force terminate this process immediately?', msg_done: 'Completed',
+        msg_cleared: 'Cleared event logs.', msg_folder_added: 'Added watched folder: ',
+        msg_folder_del: 'Removed watched folder.', msg_invalid_mb: 'Enter a number >= 0.5 (MB).',
+        msg_mb_saved: 'Saved upload threshold (MB/10s): ',
+        card_usb_lan: 'USB Removable Drives & LAN Inbound PC Access',
+        sub_usb: 'Connected USB Drives (Instant alert on file copy)',
+        sub_lan: 'Inbound Connections from Other LAN PCs (RDP · SMB · SSH)',
+        opt_usb: 'USB Activity', opt_lan: 'LAN Inbound',
+        empty_usb: 'No removable USB drives currently connected.', empty_lan: 'No inbound connections from other LAN PCs.',
+        card_allow_lan: 'Allowed LAN IPs (Trusted Office Servers · IT Admin PCs)', lbl_lan_ip: 'Private LAN IP (e.g. 192.168.10.2)',
+        btn_save_lan: 'Save Allowed LAN IP', empty_lan_rules: 'No allowed LAN IPs registered.',
+        card_usb_approval: 'Admin PIN USB Write Approval (Department Transfer Control)', lbl_new_pin: 'Set Initial Admin PIN (4–32 chars)',
+        btn_set_pin: 'Set Admin PIN', lbl_dept: 'Department / Requester', lbl_reason: 'Transfer Reason', lbl_duration: 'Duration',
+        lbl_admin_pin: 'Admin PIN', btn_usb_approve: 'Approve USB Write', btn_usb_lock: 'Lock Now',
+        usb_st_approved: 'Approved', usb_st_locked: 'Locked / Approval Required',
+        usb_desc_locked: 'Unapproved USB writes trigger alerts (and OS WriteProtect when running as Admin). Approve temporarily with Admin PIN.',
+        usb_desc_approved: 'Temporary approval active — Remaining: ',
+        card_usb_audit: 'USB File Transfer Audit Log (Time · File · Size · Approval)', btn_export_csv: 'Export CSV',
+        th_drive: 'USB Drive', th_filename: 'File / Path', th_size: 'Size', th_approval: 'Approval / Reason',
+        empty_usb_log: 'No USB file transfers recorded yet.',
+        btn_change_pin: 'Change PIN', lbl_old_pin: 'Current Admin PIN', lbl_new_pin_change: 'New Admin PIN (4–32 chars)', btn_apply_pin: 'Update PIN',
+      },
+      ja: {
+        btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
+        stat_mic: 'マイク使用中', stat_cam: 'カメラ使用中', stat_net: '外部ネットワーク接続',
+        stat_upload: '外部アップロード (10秒)', stat_rules: '許可済みアプリ / Web',
+        hint_detail: 'クリックして詳細表示', hint_net: 'クリックして接続一覧を表示', hint_rules: 'クリックして許可管理',
+        tab_live: 'リアルタイム監視', tab_allow: '許可アプリ・許可Web管理', tab_security: 'ファイル流出・スタートアップ', tab_timeline: 'イベント履歴',
+        card_live_dev: 'リアルタイム マイク・カメラ使用状況', card_recent_alerts: '最近の未許可アラート',
+        card_allow_apps: '許可アプリ管理 (ゲーム・AIアプリ・通話)', card_allow_webs: '許可Web管理 (ブラウザAI・Web会議)',
+        card_desktop: 'ウィジェット・タスクトレイ・Windows自動起動',
+        autostart_guide: '💡 ユーザー選択案内: PC起動時に自動実行したい場合は、下のチェックボックスをオンにしてください。不要な場合はオフのまま手動で起動できます。',
+        btn_open_widget_big: '右下にミニウィジェットを表示', btn_open_tray_big: 'タスクトレイにアイコン配置',
+        btn_test_blink: '赤点滅アラートテスト (6秒)', autostart_label: 'Windows起動時に自動実行 (トレイ + ミニウィジェット)',
+        card_upload_cfg: '大量アップロード（流出兆候）アラート設定',
+        card_folders: '監視中の重要フォルダ (リアルタイム検知・圧縮作成・鍵ファイル変更)',
+        card_startup: 'Windows スタートアップ監視 (新規登録・改ざん時に自動警告)',
+        card_network: '現在の外部ネットワーク接続 (TCP · UDP グローバルIP)',
+        card_sysmon: 'Microsoft Sysmon カーネルレベル監視連携',
+        card_timeline: 'セキュリティイベント履歴',
+        quick_add: 'クイック追加:', lbl_pick_app: '実行中・最近使用したアプリから選択', btn_refresh_apps: '一覧を更新',
+        lbl_exe_name: '実行ファイル名 (自動入力または手入力)', lbl_display_name: '表示名 (任意)', lbl_allow_scope: '許可項目',
+        w_mic: 'マイク', w_cam: 'カメラ', w_net: 'ネットワーク', lbl_note: 'メモ (任意)',
+        btn_save_app: '許可アプリを保存', lbl_web_url: 'WebサイトURLを貼り付けまたはドメイン入力',
+        web_url_hint: 'フルURL (https://...) を貼り付けてもドメインのみ自動抽出されます。', btn_save_web: '許可Webを保存',
+        lbl_upload_mb: '10秒間の送信量アラート基準 (MB)', btn_save_threshold: '基準を保存',
+        upload_cfg_desc: '重要フォルダでの圧縮作成・鍵変更直後に送信量が基準を超えると緊急アラートを発報します。',
+        lbl_folder_path: 'フォルダのフルパス (例: C:\\Users\\USER\\Documents)', lbl_folder_alias: '別名 (任意)', btn_add_folder: '監視フォルダ追加',
+        opt_all: 'すべてのカテゴリ', opt_exfil: 'ファイル流出疑い', opt_file: '重要フォルダ', opt_startup: 'スタートアップ', opt_action: '措置',
+        lbl_inc_sup: '許可済みを含む', btn_clear_log: 'ログ消去', last_scan: '最終スキャン: ',
+        empty_dev: '現在マイクやカメラを使用しているアプリはありません。', empty_alerts: '最近のセキュリティ警告はありません。',
+        empty_net: '現在検知された外部ネットワーク接続はありません。', empty_apps: '登録済みの許可アプリはありません。',
+        empty_webs: '登録済みの許可Webはありません。', empty_events: '記録されたイベントはありません。',
+        empty_folders: '登録済みの監視フォルダはありません。', empty_startup: 'スタートアップ項目は見つかりませんでした。',
+        th_device: 'デバイス', th_app: 'アプリ', th_context: 'Web / コンテキスト', th_status: '状態', th_action: '操作',
+        th_proc: 'プロセス', th_proto: '通信', th_target: '接続先', th_scope: '許可範囲', th_note: 'メモ',
+        th_delete: '削除', th_domain: 'ドメイン', th_time: '時刻', th_cat: '分類', th_detail: '詳細',
+        th_alias: '別名', th_path: 'パス', th_loc: '場所', th_name: '項目名', th_cmd: '実行コマンド',
+        b_allowed: '許可済み', b_unallowed: '未許可検知', b_alert: '警告', b_unreg: '未登録',
+        b_watching: '監視中', b_missing: 'パスなし', b_bgtab: 'バックグラウンド/不明タブ',
+        act_allow_app: 'アプリ許可', act_allow_web: 'Web許可', act_allow_net: '通信許可',
+        act_kill: '即時強制終了', act_fw: 'FW遮断', act_del: '削除',
+        auto_on: '自動起動オン — 次回起動時からトレイとミニウィジェットが自動表示されます。',
+        auto_off: '自動起動オフ — 必要なときに上のチェックボックスをオンにしてください。',
+        sysmon_on: 'カーネル連携中', sysmon_off: '未インストール (標準モード)',
+        sysmon_on_desc: 'Microsoft Sysmon とリアルタイム連携中です。',
+        sysmon_off_desc: '現在は標準ユーザーモードで動作しています（Sysmon連携は任意）。',
+        msg_toast_on: 'Windows 通知ポップアップをオンにしました。', msg_toast_off: 'Windows 通知ポップアップをオフにしました。',
+        msg_domain_preview: '保存されるドメイン: ', msg_load_fail: '-- 読み込み失敗 --',
+        msg_apps_loaded: '読み込み完了: ', msg_saved_app: '許可アプリを保存しました: ', msg_saved_web: '許可Webを保存しました: ',
+        msg_save_fail: '保存に失敗しました', msg_deleted_rule: '許可ルールを削除しました。',
+        msg_confirm_fw: 'Windows ファイアウォールで外部通信を遮断しますか？(管理者権限が必要)',
+        msg_confirm_kill: 'このプロセスを直ちに強制終了しますか？', msg_done: '完了しました',
+        msg_cleared: 'イベントログを消去しました。', msg_folder_added: '監視フォルダを追加しました: ',
+        msg_folder_del: '監視フォルダを削除しました。', msg_invalid_mb: '0.5以上の数値(MB)を入力してください。',
+        msg_mb_saved: '送信基準を保存しました (MB/10s): ',
+        card_usb_lan: 'USBリムーバブルディスク・社内LAN接続監視',
+        sub_usb: '接続中のUSBドライブ (ファイルコピー時に即時警告)',
+        sub_lan: '社内LAN他PCからのインバウンド接続 (RDP・SMB・SSH)',
+        opt_usb: 'USB接続/コピー', opt_lan: '社内LAN接続',
+        empty_usb: '現在接続中のUSBドライブはありません。', empty_lan: '現在社内他PCからの接続はありません。',
+        card_allow_lan: '許可済み社内IP管理 (信頼できる社内サーバー・管理者PC)', lbl_lan_ip: '社内プライベートIP (例: 192.168.10.2)',
+        btn_save_lan: '許可社内IPを保存', empty_lan_rules: '登録済みの許可社内IPはありません。',
+        card_usb_approval: '管理者PINによるUSB書き込み一時承認', lbl_new_pin: '管理者PINの初期設定 (4〜32文字)',
+        btn_set_pin: '管理者PIN設定', lbl_dept: '申請部署 / 担当者', lbl_reason: '持ち出し理由', lbl_duration: '承認時間',
+        lbl_admin_pin: '管理者PIN', btn_usb_approve: 'USB書き込み承認', btn_usb_lock: '即時ロック',
+        usb_st_approved: '承認中', usb_st_locked: 'ロック中 / 承認待ち',
+        usb_desc_locked: '未承認のUSB書き込みは警告・遮断されます。必要時に管理者PINで一時承認してください。',
+        usb_desc_approved: '一時承認中 — 残り時間: ',
+        card_usb_audit: 'USBファイル持ち出し詳細履歴 (時刻・ファイル名・容量・承認)', btn_export_csv: 'CSV出力',
+        th_drive: 'USBドライブ', th_filename: 'ファイル名 / パス', th_size: '容量', th_approval: '承認 / 理由',
+        empty_usb_log: '記録されたUSBファイルコピー履歴はありません。',
+        btn_change_pin: 'PIN変更', lbl_old_pin: '現在の管理者PIN', lbl_new_pin_change: '新しい管理者PIN (4〜32文字)', btn_apply_pin: 'PINを変更',
+      },
+      zh: {
+        btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
+        stat_mic: '麦克风使用中', stat_cam: '摄像头使用中', stat_net: '活跃外部网络连接',
+        stat_upload: '外部上传 (近10秒)', stat_rules: '已允许的应用 / 网站',
+        hint_detail: '点击查看详情', hint_net: '点击查看连接列表', hint_rules: '点击管理白名单',
+        tab_live: '实时监控', tab_allow: '允许的应用与网站', tab_security: '文件防泄密与启动项', tab_timeline: '事件时间线',
+        card_live_dev: '实时麦克风与摄像头占用状态', card_recent_alerts: '最近未允许告警',
+        card_allow_apps: '允许的应用管理 (游戏 · AI桌面端 · 语音)', card_allow_webs: '允许的网站管理 (网页AI · 视频会议)',
+        card_desktop: '悬浮小组件 · 任务栏托盘 · Windows 开机自启',
+        autostart_guide: '💡 用户自选提示：如需每次开机自动启动，请勾选下方“Windows 开机自动运行（托盘 + 悬浮小组件）”；如不需要，请保持关闭并按需手动运行。',
+        btn_open_widget_big: '打开右下角悬浮小组件', btn_open_tray_big: '放置任务栏托盘图标',
+        btn_test_blink: '测试红灯闪烁告警 (6秒)', autostart_label: 'Windows 开机自动运行 (托盘 + 悬浮小组件)',
+        card_upload_cfg: '大流量上传（外泄征兆）告警阈值设置',
+        card_folders: '监控中的敏感文件夹 (实时事件 · 压缩包创建 · 密钥修改 · 批量变动)',
+        card_startup: 'Windows 启动项监控状态 (新增或篡改时自动告警)',
+        card_network: '当前活跃外部网络连接 (TCP · UDP 公网IP)',
+        card_sysmon: 'Microsoft Sysmon 内核级监控联动',
+        card_timeline: '安全事件时间线',
+        quick_add: '快速添加:', lbl_pick_app: '从正在运行或最近使用的应用中选择', btn_refresh_apps: '刷新列表',
+        lbl_exe_name: '可执行文件名 (自动填充或手动输入)', lbl_display_name: '显示名称 (可选)', lbl_allow_scope: '允许权限',
+        w_mic: '麦克风', w_cam: '摄像头', w_net: '网络', lbl_note: '备注 (可选)',
+        btn_save_app: '保存允许应用', lbl_web_url: '粘贴网站链接(URL)或输入域名',
+        web_url_hint: '直接粘贴完整链接(https://...)也会自动提取域名。', btn_save_web: '保存允许网站',
+        lbl_upload_mb: '10秒累计上传告警阈值 (MB)', btn_save_threshold: '保存阈值',
+        upload_cfg_desc: '敏感文件夹出现压缩包或密钥变动后若上传量超标，将触发紧急文件外泄告警。',
+        lbl_folder_path: '文件夹完整路径 (例: C:\\Users\\USER\\Documents)', lbl_folder_alias: '别名 (可选)', btn_add_folder: '添加监控文件夹',
+        opt_all: '全部分类', opt_exfil: '疑似文件外泄', opt_file: '敏感文件夹', opt_startup: '启动项', opt_action: '处置记录',
+        lbl_inc_sup: '包含已允许', btn_clear_log: '清空日志', last_scan: '最近扫描: ',
+        empty_dev: '当前没有应用正在使用麦克风或摄像头。', empty_alerts: '最近没有安全告警。',
+        empty_net: '当前未检测到活跃外部网络连接。', empty_apps: '暂无已注册的允许应用。',
+        empty_webs: '暂无已注册的允许网站。', empty_events: '暂无事件记录。',
+        empty_folders: '暂无监控中的文件夹。', empty_startup: '未检测到启动项。',
+        th_device: '设备', th_app: '应用', th_context: '网页 / 上下文', th_status: '状态', th_action: '操作',
+        th_proc: '进程', th_proto: '协议', th_target: '外部目标', th_scope: '允许范围', th_note: '备注',
+        th_delete: '删除', th_domain: '域名', th_time: '时间', th_cat: '分类', th_detail: '详情',
+        th_alias: '别名', th_path: '路径', th_loc: '位置', th_name: '名称', th_cmd: '执行命令',
+        b_allowed: '已允许', b_unallowed: '未允许检测', b_alert: '告警', b_unreg: '未登记',
+        b_watching: '监控中', b_missing: '路径不存在', b_bgtab: '后台/未知标签页',
+        act_allow_app: '允许应用', act_allow_web: '允许网站', act_allow_net: '允许联网',
+        act_kill: '立即强杀', act_fw: '防火墙拦截', act_del: '删除',
+        auto_on: '开机自启已开启 — 开机后自动在右下角托盘与悬浮小组件运行。',
+        auto_off: '开机自启已关闭 — 如需开机启动请勾选上方复选框。',
+        sysmon_on: '内核联动已启用', sysmon_off: '未安装 (标准模式)',
+        sysmon_on_desc: '已与 Microsoft Sysmon 内核事件通道实时联动。',
+        sysmon_off_desc: '当前以标准用户模式运行（Sysmon 为可选项）。',
+        msg_toast_on: '已开启 Windows 弹窗通知。', msg_toast_off: '已关闭 Windows 弹窗通知。',
+        msg_domain_preview: '将保存的域名: ', msg_load_fail: '-- 加载列表失败 --',
+        msg_apps_loaded: '已加载应用数: ', msg_saved_app: '已保存允许应用: ', msg_saved_web: '已保存允许网站: ',
+        msg_save_fail: '保存失败', msg_deleted_rule: '已删除允许规则。',
+        msg_confirm_fw: '确定要在 Windows 防火墙中拦截外部通信吗？（需管理员权限）',
+        msg_confirm_kill: '确定要立即强制结束该进程吗？', msg_done: '已完成',
+        msg_cleared: '已清空事件日志。', msg_folder_added: '已添加监控文件夹: ',
+        msg_folder_del: '已移除监控文件夹。', msg_invalid_mb: '请输入大于等于 0.5 的数字 (MB)。',
+        msg_mb_saved: '已保存上传阈值 (MB/10s): ',
+        card_usb_lan: 'USB 移动存储与局域网(LAN)其他电脑连入监控',
+        sub_usb: '已连接的 USB 移动磁盘 (拷贝文件立即告警)',
+        sub_lan: '局域网其他 PC 入站连接 (RDP · SMB · SSH)',
+        opt_usb: 'USB 活动', opt_lan: '局域网连入',
+        empty_usb: '当前未连接 USB 移动磁盘。', empty_lan: '当前无局域网其他电脑连入。',
+        card_allow_lan: '允许的局域网 IP 管理 (可信公司服务器 · 管理员电脑)', lbl_lan_ip: '内网私有 IP (例: 192.168.10.2)',
+        btn_save_lan: '保存允许内网 IP', empty_lan_rules: '暂无已注册的允许内网 IP。',
+        card_usb_approval: '管理员 PIN 审批 USB 写入控制 (部门外拷审批)', lbl_new_pin: '首次设置管理员 PIN (4~32位)',
+        btn_set_pin: '设置管理员 PIN', lbl_dept: '申请部门 / 人员', lbl_reason: '拷贝事由', lbl_duration: '批准时长',
+        lbl_admin_pin: '管理员 PIN', btn_usb_approve: '批准 USB 写入', btn_usb_lock: '立即锁定',
+        usb_st_approved: '已批准', usb_st_locked: '已锁定 / 待审批',
+        usb_desc_locked: '未批准的 USB 文件写入将触发告警（管理员运行可启用系统级只读锁定）。',
+        usb_desc_approved: '临时批准生效中 — 剩余时间: ',
+        card_usb_audit: 'USB 文件外拷详细审计记录 (时间 · 文件名 · 大小 · 审批)', btn_export_csv: '导出 CSV',
+        th_drive: 'USB 磁盘', th_filename: '文件名 / 路径', th_size: '大小', th_approval: '审批 / 事由',
+        empty_usb_log: '暂无 USB 文件拷贝记录。',
+        btn_change_pin: '修改 PIN', lbl_old_pin: '当前管理员 PIN', lbl_new_pin_change: '新管理员 PIN (4~32位)', btn_apply_pin: '保存新 PIN',
+      },
+      es: {
+        btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
+        stat_mic: 'Micrófono Activo', stat_cam: 'Cámara Activa', stat_net: 'Conexiones Externas',
+        stat_upload: 'Subida Externa (10s)', stat_rules: 'Apps / Webs Permitidas',
+        hint_detail: 'Clic para ver detalles', hint_net: 'Clic para ver conexiones', hint_rules: 'Clic para gestionar permisos',
+        tab_live: 'Monitor en Vivo', tab_allow: 'Apps y Webs Permitidas', tab_security: 'Fuga de Archivos e Inicio', tab_timeline: 'Historial',
+        card_live_dev: 'Uso en Vivo de Micrófono y Cámara', card_recent_alerts: 'Alertas Recientes No Permitidas',
+        card_allow_apps: 'Apps Permitidas (Juegos · Apps de IA · Voz)', card_allow_webs: 'Sitios Web Permitidos (IA Web · Videollamadas)',
+        card_desktop: 'Widget · Bandeja del Sistema · Inicio Automático de Windows',
+        autostart_guide: '💡 Opción del usuario: Activa la casilla inferior si deseas iniciar automáticamente al encender Windows (Bandeja + Mini Widget). Déjala desactivada para ejecutarlo manualmente.',
+        btn_open_widget_big: 'Abrir Mini Widget Flotante', btn_open_tray_big: 'Colocar Icono en Bandeja',
+        btn_test_blink: 'Probar Alerta Roja (6s)', autostart_label: 'Iniciar automáticamente con Windows (Bandeja + Widget)',
+        card_upload_cfg: 'Umbral de Alerta por Subida Masiva',
+        card_folders: 'Carpetas Sensibles Monitoreadas (Eventos en Tiempo Real · Archivos ZIP · Claves)',
+        card_startup: 'Monitor de Programas de Inicio de Windows (Alerta ante Cambios)',
+        card_network: 'Conexiones Externas Activas (TCP · UDP IPs Públicas)',
+        card_sysmon: 'Integración a Nivel de Kernel con Microsoft Sysmon',
+        card_timeline: 'Historial de Eventos de Seguridad',
+        quick_add: 'Añadir rápido:', lbl_pick_app: 'Seleccionar de apps en ejecución o recientes', btn_refresh_apps: 'Actualizar lista',
+        lbl_exe_name: 'Archivo ejecutable (Auto o manual)', lbl_display_name: 'Nombre visible (Opcional)', lbl_allow_scope: 'Permisos',
+        w_mic: 'Mic', w_cam: 'Cámara', w_net: 'Red', lbl_note: 'Nota (Opcional)',
+        btn_save_app: 'Guardar app permitida', lbl_web_url: 'Pega el enlace (URL) o escribe el dominio',
+        web_url_hint: 'Al pegar una URL completa (https://...), se extrae el dominio automáticamente.', btn_save_web: 'Guardar web permitida',
+        lbl_upload_mb: 'Umbral de alerta de subida en 10s (MB)', btn_save_threshold: 'Guardar umbral',
+        upload_cfg_desc: 'Activa una alerta urgente si hay un pico de subida tras cambios en archivos sensibles.',
+        lbl_folder_path: 'Ruta completa de carpeta (ej. C:\\Users\\USER\\Documents)', lbl_folder_alias: 'Alias (Opcional)', btn_add_folder: 'Añadir carpeta',
+        opt_all: 'Todas las categorías', opt_exfil: 'Fuga de archivos', opt_file: 'Carpeta sensible', opt_startup: 'Inicio', opt_action: 'Acciones',
+        lbl_inc_sup: 'Incluir permitidos', btn_clear_log: 'Limpiar registros', last_scan: 'Último escaneo: ',
+        empty_dev: 'Ninguna aplicación está usando el micrófono o la cámara ahora.', empty_alerts: 'No hay alertas de seguridad recientes.',
+        empty_net: 'No se detectaron conexiones externas activas.', empty_apps: 'No hay aplicaciones permitidas registradas.',
+        empty_webs: 'No hay sitios web permitidos registrados.', empty_events: 'No hay eventos registrados.',
+        empty_folders: 'No hay carpetas monitoreadas.', empty_startup: 'No se detectaron programas de inicio.',
+        th_device: 'Dispositivo', th_app: 'App', th_context: 'Web / Contexto', th_status: 'Estado', th_action: 'Acción',
+        th_proc: 'Proceso', th_proto: 'Proto', th_target: 'Destino externo', th_scope: 'Permisos', th_note: 'Nota',
+        th_delete: 'Eliminar', th_domain: 'Dominio', th_time: 'Hora', th_cat: 'Categoría', th_detail: 'Detalle',
+        th_alias: 'Alias', th_path: 'Ruta', th_loc: 'Ubicación', th_name: 'Nombre', th_cmd: 'Comando',
+        b_allowed: 'Permitido', b_unallowed: 'No permitido', b_alert: 'Alerta', b_unreg: 'No listado',
+        b_watching: 'Vigilando', b_missing: 'No encontrado', b_bgtab: 'Pestaña oculta / desconocida',
+        act_allow_app: 'Permitir app', act_allow_web: 'Permitir web', act_allow_net: 'Permitir red',
+        act_kill: 'Forzar cierre', act_fw: 'Bloquear FW', act_del: 'Eliminar',
+        auto_on: 'Inicio automático ACTIVADO — Se inicia en la bandeja y mini widget con Windows.',
+        auto_off: 'Inicio automático DESACTIVADO — Activa la casilla superior si deseas habilitarlo.',
+        sysmon_on: 'Kernel Activo', sysmon_off: 'No instalado (Modo estándar)',
+        sysmon_on_desc: 'Conectado en tiempo real al canal de eventos de Microsoft Sysmon.',
+        sysmon_off_desc: 'Funcionando en modo de usuario estándar (Sysmon es opcional).',
+        msg_toast_on: 'Alertas de Windows activadas.', msg_toast_off: 'Alertas de Windows desactivadas.',
+        msg_domain_preview: 'Dominio a guardar: ', msg_load_fail: '-- Error al cargar --',
+        msg_apps_loaded: 'Apps cargadas: ', msg_saved_app: 'App permitida guardada: ', msg_saved_web: 'Web permitida guardada: ',
+        msg_save_fail: 'Error al guardar', msg_deleted_rule: 'Regla eliminada.',
+        msg_confirm_fw: '¿Bloquear tráfico saliente en el Firewall de Windows? (Requiere Admin)',
+        msg_confirm_kill: '¿Forzar el cierre inmediato de este proceso?', msg_done: 'Completado',
+        msg_cleared: 'Registros limpiados.', msg_folder_added: 'Carpeta añadida: ',
+        msg_folder_del: 'Carpeta eliminada.', msg_invalid_mb: 'Introduce un número >= 0.5 (MB).',
+        msg_mb_saved: 'Umbral de subida guardado (MB/10s): ',
+        card_usb_lan: 'Unidades USB y Acceso Entrante desde Otros PCs (LAN)',
+        sub_usb: 'Unidades USB conectadas (Alerta inmediata al copiar archivos)',
+        sub_lan: 'Conexiones entrantes desde otros PCs en la red local (RDP · SMB · SSH)',
+        opt_usb: 'Actividad USB', opt_lan: 'Acceso LAN',
+        empty_usb: 'No hay unidades USB conectadas.', empty_lan: 'No hay conexiones entrantes desde otros PCs en LAN.',
+        card_allow_lan: 'IPs LAN Permitidas (Servidores de Oficina · PCs de TI)', lbl_lan_ip: 'IP privada LAN (ej. 192.168.10.2)',
+        btn_save_lan: 'Guardar IP LAN', empty_lan_rules: 'No hay IPs LAN permitidas registradas.',
+        card_usb_approval: 'Aprobación de Escritura USB con PIN de Administrador', lbl_new_pin: 'Configurar PIN de Admin (4–32 caracteres)',
+        btn_set_pin: 'Guardar PIN', lbl_dept: 'Departamento / Solicitante', lbl_reason: 'Motivo', lbl_duration: 'Duración',
+        lbl_admin_pin: 'PIN de Admin', btn_usb_approve: 'Aprobar USB', btn_usb_lock: 'Bloquear ya',
+        usb_st_approved: 'Aprobado', usb_st_locked: 'Bloqueado / Requiere aprobación',
+        usb_desc_locked: 'Las escrituras USB no aprobadas generan alertas (y bloqueo OS si se ejecuta como Admin).',
+        usb_desc_approved: 'Aprobación temporal activa — Restante: ',
+        card_usb_audit: 'Registro Detallado de Copias a USB (Hora · Archivo · Tamaño · Aprobación)', btn_export_csv: 'Exportar CSV',
+        th_drive: 'Unidad USB', th_filename: 'Archivo / Ruta', th_size: 'Tamaño', th_approval: 'Aprobación / Motivo',
+        empty_usb_log: 'No hay transferencias USB registradas.',
+        btn_change_pin: 'Cambiar PIN', lbl_old_pin: 'PIN actual', lbl_new_pin_change: 'Nuevo PIN (4–32 caracteres)', btn_apply_pin: 'Actualizar PIN',
+      }
+    };
+    let currentLang = 'ko';
+    function t(key) {
+      return (I18N[currentLang] && I18N[currentLang][key]) || (I18N.ko && I18N.ko[key]) || key;
+    }
+    function applyLanguage(lang, rerender = false) {
+      currentLang = I18N[lang] ? lang : 'ko';
+      const dict = I18N[currentLang];
+      document.documentElement.lang = currentLang;
+      document.title = 'PC Privacy Guard — ' + (dict.tab_live || 'Live Monitor');
+      document.getElementById('lang-select').value = currentLang;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.dataset.i18n;
+        if (dict[key]) el.textContent = dict[key];
+      });
+      if (rerender) refreshAll();
+    }
+    document.getElementById('lang-select').addEventListener('change', async (e) => {
+      const lang = e.target.value;
+      applyLanguage(lang, true);
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ language: lang })
+      });
+      showToast('Language: ' + e.target.options[e.target.selectedIndex].text);
+    });
+    function apiFetch(url, options = {}) {
+      const headers = Object.assign({}, options.headers || {}, {
+        'X-Guard-Token': GUARD_CSRF_TOKEN
+      });
+      return fetch(url, Object.assign({}, options, { headers }));
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+    function fmtTime(ts) {
+      if (!ts) return '-';
+      const d = new Date(ts * 1000);
+      const localeMap = { ko: 'ko-KR', en: 'en-US', ja: 'ja-JP', zh: 'zh-CN', es: 'es-ES' };
+      return d.toLocaleTimeString(localeMap[currentLang] || 'en-US', { hour12: false });
+    }
+    function showToast(msg) {
+      const el = document.getElementById('toast-bar');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
+    }
+
+    function switchPanel(tabName, clickedCard = null) {
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === tabName);
+      });
+      document.querySelectorAll('.panel').forEach(p => {
+        p.classList.toggle('active', p.id === 'panel-' + tabName);
+      });
+      document.querySelectorAll('.stat-card').forEach(c => {
+        if (clickedCard) {
+          c.classList.toggle('selected', c === clickedCard);
+        } else {
+          c.classList.toggle('selected', c.dataset.jump === tabName);
+        }
+      });
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchPanel(btn.dataset.tab));
+    });
+
+    document.querySelectorAll('.stat-card[data-jump]').forEach(card => {
+      card.addEventListener('click', () => switchPanel(card.dataset.jump, card));
+    });
+
+    document.getElementById('toggle-toast').addEventListener('change', async (e) => {
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ toast_enabled: e.target.checked ? '1' : '0' })
+      });
+      showToast(e.target.checked ? t('msg_toast_on') : t('msg_toast_off'));
+    });
+
+    function extractDomainPreview(raw) {
+      let s = String(raw || '').trim().toLowerCase();
+      if (!s) return '';
+      s = s.replace(/^(https?|wss?):\/\//, '');
+      s = s.split(/[/?#]/)[0].split(':')[0];
+      if (s.startsWith('www.')) s = s.slice(4);
+      return s.replace(/^\.+|\.+$/g, '');
+    }
+
+    document.getElementById('app-picker').addEventListener('change', (e) => {
+      const sel = e.target;
+      const val = sel.value;
+      if (!val) return;
+      const opt = sel.options[sel.selectedIndex];
+      document.getElementById('app-name').value = val;
+      document.getElementById('app-display').value = opt?.dataset?.display || val;
+    });
+
+    document.getElementById('web-domain').addEventListener('input', (e) => {
+      const dom = extractDomainPreview(e.target.value);
+      const preview = document.getElementById('web-domain-preview');
+      if (dom) {
+        preview.innerHTML = `${esc(t('msg_domain_preview'))}<span class="badge badge-ok mono">${esc(dom)}</span>`;
+      } else {
+        preview.textContent = t('web_url_hint');
+      }
+    });
+
+    async function refreshRunningApps(notify = false) {
+      const sel = document.getElementById('app-picker');
+      const prev = sel.value;
+      try {
+        const data = await fetch('/api/running-apps').then(r => r.json());
+        const apps = data.apps || [];
+        const phMap = {
+          ko: `-- 앱을 선택하세요 (${apps.length}개 감지됨) --`,
+          en: `-- Select an app (${apps.length} detected) --`,
+          ja: `-- アプリを選択 (${apps.length}件検知) --`,
+          zh: `-- 请选择应用 (已检测到 ${apps.length} 个) --`,
+          es: `-- Selecciona una app (${apps.length} detectadas) --`,
+        };
+        sel.innerHTML = `<option value="">${phMap[currentLang] || phMap.en}</option>` +
+          apps.map(a => `<option value="${esc(a.name)}" data-display="${esc(a.display_name)}">${esc(a.display_name)} (${esc(a.name)})</option>`).join('');
+        if (prev) sel.value = prev;
+        if (notify) showToast(t('msg_apps_loaded') + apps.length);
+      } catch (err) {
+        sel.innerHTML = `<option value="">${esc(t('msg_load_fail'))}</option>`;
+      }
+    }
+
+    document.getElementById('form-add-app').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById('app-name').value,
+        display_name: document.getElementById('app-display').value,
+        allow_mic: document.getElementById('app-mic').checked,
+        allow_camera: document.getElementById('app-cam').checked,
+        allow_network: document.getElementById('app-net').checked,
+        note: document.getElementById('app-note').value,
+      };
+      const res = await apiFetch('/api/allowlist/apps', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('form-add-app').reset();
+        document.getElementById('app-mic').checked = true;
+        document.getElementById('app-net').checked = true;
+        showToast(t('msg_saved_app') + res.item.name);
+        refreshAll();
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    });
+
+    document.getElementById('form-add-web').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        domain: document.getElementById('web-domain').value,
+        allow_mic: document.getElementById('web-mic').checked,
+        allow_camera: document.getElementById('web-cam').checked,
+        allow_network: document.getElementById('web-net').checked,
+        note: document.getElementById('web-note').value,
+      };
+      const res = await apiFetch('/api/allowlist/webs', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('form-add-web').reset();
+        document.getElementById('web-mic').checked = true;
+        document.getElementById('web-net').checked = true;
+        document.getElementById('web-domain-preview').textContent = t('web_url_hint');
+        showToast(t('msg_saved_web') + res.item.domain);
+        refreshAll();
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    });
+
+    async function quickAddApp(name, displayName, mic, cam, net) {
+      const res = await apiFetch('/api/allowlist/apps', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ name, display_name: displayName, allow_mic: mic, allow_camera: cam, allow_network: net })
+      }).then(r => r.json());
+      if (res.ok) { showToast(t('msg_saved_app') + name); refreshAll(); }
+    }
+
+    async function quickAddWeb(domain, mic, cam, net, note = '') {
+      const res = await apiFetch('/api/allowlist/webs', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ domain, allow_mic: mic, allow_camera: cam, allow_network: net, note })
+      }).then(r => r.json());
+      if (res.ok) { showToast(t('msg_saved_web') + domain); refreshAll(); }
+    }
+
+    async function deleteRule(kind, id) {
+      await apiFetch(`/api/allowlist/${kind}/${id}`, { method: 'DELETE' });
+      showToast(t('msg_deleted_rule'));
+      refreshAll();
+    }
+
+    async function blockFirewall(processPath, processName) {
+      if (!confirm(`${processName}: ${t('msg_confirm_fw')}`)) return;
+      const res = await apiFetch('/api/actions/block-firewall', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ process_path: processPath, process_name: processName })
+      }).then(r => r.json());
+      showToast(res.message || t('msg_done'));
+      refreshAll();
+    }
+
+    async function killProcess(pid, processName) {
+      const label = pid > 0 ? `${processName} (PID ${pid})` : `${processName}`;
+      if (!confirm(`${label}: ${t('msg_confirm_kill')}`)) return;
+      const res = await apiFetch('/api/actions/kill-process', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ pid: pid || 0, process_name: processName })
+      }).then(r => r.json());
+      showToast(res.message || t('msg_done'));
+      refreshAll();
+    }
+
+    async function clearEvents() {
+      await apiFetch('/api/events/clear', { method: 'POST' });
+      showToast(t('msg_cleared'));
+      refreshAll();
+    }
+
+    document.getElementById('filter-cat').addEventListener('change', refreshEvents);
+    document.getElementById('filter-suppressed').addEventListener('change', refreshEvents);
+
+    document.getElementById('form-add-lan-ip').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/allowlist/lan-ips', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          ip: document.getElementById('lan-ip').value,
+          label: document.getElementById('lan-label').value,
+          note: document.getElementById('lan-note').value,
+        })
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('form-add-lan-ip').reset();
+        showToast(t('msg_done') + ': ' + res.item.ip);
+        refreshAll();
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    });
+
+    async function saveUsbPin() {
+      const pin = document.getElementById('usb-new-pin').value;
+      const res = await apiFetch('/api/usb/set-pin', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ new_pin: pin })
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('usb-new-pin').value = '';
+        showToast(res.message || t('msg_done'));
+        refreshStatus();
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    }
+
+    document.getElementById('form-usb-approve').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/usb/approve', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          department: document.getElementById('usb-dept').value,
+          reason: document.getElementById('usb-reason').value,
+          minutes: Number(document.getElementById('usb-minutes').value),
+          pin: document.getElementById('usb-pin').value,
+        })
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('usb-pin').value = '';
+        showToast(res.message || t('msg_done'));
+        refreshAll();
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    });
+
+    async function lockUsbNow() {
+      const res = await apiFetch('/api/usb/lock', { method: 'POST', body: '{}' }).then(r => r.json());
+      showToast(res.message || t('msg_done'));
+      refreshAll();
+    }
+
+    function toggleChangePinBox() {
+      const box = document.getElementById('usb-pin-change-box');
+      if (box) box.style.display = box.style.display === 'none' ? 'grid' : 'none';
+    }
+
+    async function changeUsbPin() {
+      const old_pin = document.getElementById('usb-old-pin').value;
+      const new_pin = document.getElementById('usb-change-new-pin').value;
+      const res = await apiFetch('/api/usb/set-pin', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ old_pin, new_pin })
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('usb-old-pin').value = '';
+        document.getElementById('usb-change-new-pin').value = '';
+        toggleChangePinBox();
+        showToast(res.message || t('msg_done'));
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    }
+
+    async function clearUsbTransfers() {
+      await apiFetch('/api/usb/transfers/clear', { method: 'POST', body: '{}' });
+      showToast(t('msg_cleared'));
+      refreshUsbTransfers();
+    }
+
+    document.getElementById('form-add-folder').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/folders', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          path: document.getElementById('folder-path').value,
+          label: document.getElementById('folder-label').value,
+        })
+      }).then(r => r.json());
+      if (res.ok) {
+        document.getElementById('form-add-folder').reset();
+        showToast(t('msg_folder_added') + res.item.path);
+        refreshSecurity();
+      } else {
+        showToast(res.error || t('msg_save_fail'));
+      }
+    });
+
+    async function deleteFolder(id) {
+      await apiFetch(`/api/folders/${id}`, { method: 'DELETE' });
+      showToast(t('msg_folder_del'));
+      refreshSecurity();
+    }
+
+    async function openDesktopWidget() {
+      const res = await apiFetch('/api/desktop/widget', { method: 'POST' }).then(r => r.json());
+      showToast(t('msg_done'));
+    }
+
+    async function openTrayIcon() {
+      const res = await apiFetch('/api/desktop/tray', { method: 'POST' }).then(r => r.json());
+      showToast(t('msg_done'));
+    }
+
+    async function testWidgetBlink() {
+      const res = await apiFetch('/api/desktop/test-alert', { method: 'POST' }).then(r => r.json());
+      showToast(t('msg_done'));
+    }
+
+    document.getElementById('toggle-autostart').addEventListener('change', async (e) => {
+      const enabled = e.target.checked;
+      await apiFetch('/api/desktop/autostart', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ enabled, with_widget: true })
+      }).then(r => r.json());
+      showToast(t('msg_done'));
+      refreshDesktop();
+    });
+
+    async function refreshDesktop() {
+      try {
+        const data = await fetch('/api/desktop').then(r => r.json());
+        const auto = data.autostart || {};
+        document.getElementById('toggle-autostart').checked = Boolean(auto.enabled);
+        document.getElementById('autostart-status-text').textContent = auto.enabled ? t('auto_on') : t('auto_off');
+      } catch (err) {}
+    }
+
+    async function saveUploadThreshold() {
+      const val = parseFloat(document.getElementById('upload-threshold').value);
+      if (isNaN(val) || val < 0.5) {
+        showToast(t('msg_invalid_mb'));
+        return;
+      }
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ upload_alert_mb: String(val) })
+      });
+      showToast(t('msg_mb_saved') + val);
+    }
+
+    function localizeAlias(label) {
+      const aliasMap = {
+        '바탕화면': { ko: '바탕화면', en: 'Desktop', ja: 'デスクトップ', zh: '桌面', es: 'Escritorio' },
+        '문서': { ko: '문서', en: 'Documents', ja: 'ドキュメント', zh: '文档', es: 'Documentos' },
+        'SSH 키 폴더': { ko: 'SSH 키 폴더', en: 'SSH Keys', ja: 'SSH キー', zh: 'SSH 密钥', es: 'Claves SSH' },
+      };
+      return (aliasMap[label] && aliasMap[label][currentLang]) || label;
+    }
+
+    async function refreshSecurity() {
+      const data = await fetch('/api/security').then(r => r.json());
+      const folders = data.folders || [];
+      const fBox = document.getElementById('watched-folders-list');
+      fBox.innerHTML = folders.length ? `<table>
+        <thead><tr><th>${t('th_alias')}</th><th>${t('th_path')}</th><th>${t('th_status')}</th><th>${t('th_delete')}</th></tr></thead>
+        <tbody>${folders.map(f => `
+          <tr>
+            <td><strong>${esc(localizeAlias(f.label))}</strong></td>
+            <td class="mono">${esc(f.path)}</td>
+            <td>${f.exists ? `<span class="badge badge-ok">${t('b_watching')}</span>` : `<span class="badge badge-warn">${t('b_missing')}</span>`}</td>
+            <td><button class="btn btn-sm btn-danger" onclick="deleteFolder(${f.id})">${t('act_del')}</button></td>
+          </tr>`).join('')}
+        </tbody></table>` : `<div class="empty">${t('empty_folders')}</div>`;
+
+      const startups = data.startup_items || [];
+      const sBox = document.getElementById('startup-items-list');
+      sBox.innerHTML = startups.length ? `<table>
+        <thead><tr><th>${t('th_loc')}</th><th>${t('th_name')}</th><th>${t('th_cmd')}</th></tr></thead>
+        <tbody>${startups.map(s => `
+          <tr>
+            <td><span class="badge badge-muted">${esc(s.source)}</span></td>
+            <td class="mono">${esc(s.name)}</td>
+            <td class="mono" style="word-break:break-all;">${esc(s.command)}</td>
+          </tr>`).join('')}
+        </tbody></table>` : `<div class="empty">${t('empty_startup')}</div>`;
+
+      const sysmon = data.sysmon || {};
+      const badge = document.getElementById('sysmon-badge');
+      const guide = document.getElementById('sysmon-guide');
+      const cfgPath = data.sysmon_config_path || 'sysmon-privacy-config.xml';
+      if (sysmon.installed) {
+        badge.className = 'badge badge-ok';
+        badge.textContent = t('sysmon_on');
+        guide.textContent = t('sysmon_on_desc');
+      } else {
+        badge.className = 'badge badge-muted';
+        badge.textContent = t('sysmon_off');
+        guide.innerHTML = `${esc(t('sysmon_off_desc'))} (<a href="https://learn.microsoft.com/sysinternals/downloads/sysmon" target="_blank" rel="noopener" style="color:var(--accent);">Microsoft Sysmon</a> · <span class="mono">Sysmon64.exe -accepteula -i "${esc(cfgPath)}"</span>)`;
+      }
+    }
+
+    async function refreshStatus() {
+      const st = await fetch('/api/status').then(r => r.json());
+      if (st.settings?.language && st.settings.language !== currentLang) {
+        applyLanguage(st.settings.language, true);
+      }
+      document.getElementById('last-scan').textContent = (I18N[currentLang]?.last_scan || '최근 스캔: ') + fmtTime(st.last_scan_ts);
+      document.getElementById('toggle-toast').checked = (st.settings?.toast_enabled ?? '1') === '1';
+      if (document.activeElement !== document.getElementById('upload-threshold')) {
+        document.getElementById('upload-threshold').value = st.settings?.upload_alert_mb ?? '5';
+      }
+
+      const up = st.upload_stats || {};
+      const upEl = document.getElementById('stat-upload');
+      upEl.textContent = `${up.window_upload_mb ?? 0} MB`;
+      upEl.className = 'stat-value ' + (up.spike_detected ? 'alert' : 'ok');
+      document.getElementById('stat-upload-rate').textContent = `↑ ${up.upload_kbps ?? 0} KB/s · ↓ ${up.download_kbps ?? 0} KB/s`;
+
+      const micEl = document.getElementById('stat-mic');
+      const camEl = document.getElementById('stat-cam');
+      micEl.textContent = st.active_mic.length;
+      camEl.textContent = st.active_camera.length;
+      micEl.className = 'stat-value ' + (st.active_mic.some(x => !x.allowed) ? 'alert' : 'ok');
+      camEl.className = 'stat-value ' + (st.active_camera.some(x => !x.allowed) ? 'alert' : 'ok');
+      document.getElementById('stat-net').textContent = st.active_network.length;
+
+      // USB Approval state
+      const ua = st.usb_approval || {};
+      const uaBadge = document.getElementById('usb-approval-badge');
+      const uaStatus = document.getElementById('usb-approval-status');
+      const pinBox = document.getElementById('usb-pin-setup-box');
+      const appForm = document.getElementById('form-usb-approve');
+      if (uaBadge && uaStatus && pinBox && appForm) {
+        pinBox.style.display = ua.has_pin ? 'none' : 'grid';
+        appForm.style.display = ua.has_pin ? 'grid' : 'none';
+        if (ua.approved) {
+          const mins = Math.floor((ua.remaining_sec || 0) / 60);
+          const secs = (ua.remaining_sec || 0) % 60;
+          uaBadge.className = 'badge badge-ok';
+          uaBadge.textContent = t('usb_st_approved');
+          uaStatus.textContent = `${t('usb_desc_approved')}${mins}m ${secs}s (${ua.reason || ''})`;
+        } else {
+          uaBadge.className = 'badge badge-warn';
+          uaBadge.textContent = t('usb_st_locked');
+          uaStatus.textContent = t('usb_desc_locked');
+        }
+      }
+
+      // USB & LAN inbound snapshot
+      const usbList = st.usb_drives || [];
+      const usbBox = document.getElementById('usb-drives-list');
+      if (usbBox) {
+        usbBox.innerHTML = usbList.length ? `<table>
+          <tbody>${usbList.map(u => `<tr><td class="mono"><strong>${esc(u.drive)}</strong></td><td>${esc(u.label)}</td><td><span class="badge badge-ok">${t('b_watching')}</span></td></tr>`).join('')}</tbody>
+        </table>` : `<div class="empty">${t('empty_usb')}</div>`;
+      }
+      const lanList = st.lan_inbound || [];
+      const lanBox = document.getElementById('lan-inbound-list');
+      if (lanBox) {
+        lanBox.innerHTML = lanList.length ? `<table>
+          <tbody>${lanList.map(l => `<tr><td class="mono">${esc(l.remote_ip)}</td><td><span class="badge badge-alert">${esc(l.service)} (:${l.local_port})</span></td><td class="mono">${esc(l.process_name)}</td></tr>`).join('')}</tbody>
+        </table>` : `<div class="empty">${t('empty_lan')}</div>`;
+      }
+
+      // Live devices table
+      const allDev = [...st.active_mic, ...st.active_camera];
+      const devBox = document.getElementById('live-devices-container');
+      if (!allDev.length) {
+        devBox.innerHTML = `<div class="empty">${t('empty_dev')}</div>`;
+      } else {
+        devBox.innerHTML = `<table>
+          <thead><tr><th>${t('th_device')}</th><th>${t('th_app')}</th><th>${t('th_context')}</th><th>${t('th_status')}</th><th>${t('th_action')}</th></tr></thead>
+          <tbody>
+            ${allDev.map(d => `
+              <tr>
+                <td><span class="badge ${d.device === 'mic' ? 'badge-warn' : 'badge-alert'}">${d.device === 'mic' ? t('w_mic') : t('w_cam')}</span></td>
+                <td class="mono">${esc(d.process_name)}</td>
+                <td>${d.browser_domain ? `<span class="mono">${esc(d.browser_domain)}</span>` : (d.bg_tab_warning ? `<span class="badge badge-alert">${t('b_bgtab')}</span>` : '<span class="muted">-</span>')}</td>
+                <td>${d.allowed ? `<span class="badge badge-ok">${t('b_allowed')} (${esc(d.matched_rule)})</span>` : `<span class="badge badge-alert">${t('b_unallowed')}</span>`}</td>
+                <td class="actions-cell">
+                  ${!d.allowed ? `<button class="btn btn-sm" data-act="allow-app" data-name="${esc(d.process_name)}" data-mic="${d.device==='mic'?1:0}" data-cam="${d.device==='camera'?1:0}" data-net="1">${t('act_allow_app')}</button>` : ''}
+                  ${(!d.allowed && d.browser_domain) ? `<button class="btn btn-sm" data-act="allow-web" data-domain="${esc(d.browser_domain)}" data-mic="${d.device==='mic'?1:0}" data-cam="${d.device==='camera'?1:0}" data-net="1">${t('act_allow_web')}</button>` : ''}
+                  ${d.process_name && d.process_name.toLowerCase().endsWith('.exe') ? `<button class="btn btn-sm btn-danger" data-act="kill-name" data-name="${esc(d.process_name)}">${t('act_kill')}</button>` : ''}
+                  ${d.process_path && !d.is_packaged ? `<button class="btn btn-sm btn-danger" data-act="block-fw" data-path="${esc(d.process_path)}" data-name="${esc(d.process_name)}">${t('act_fw')}</button>` : ''}
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+      }
+
+      // Network detail table
+      const netBox = document.getElementById('network-container');
+      if (!st.active_network.length) {
+        netBox.innerHTML = `<div class="empty">${t('empty_net')}</div>`;
+      } else {
+        netBox.innerHTML = `<table>
+          <thead><tr><th>${t('th_proc')}</th><th>PID</th><th>${t('th_proto')}</th><th>${t('th_target')}</th><th>${t('th_status')}</th><th>${t('th_action')}</th></tr></thead>
+          <tbody>
+            ${st.active_network.map(n => `
+              <tr>
+                <td class="mono">${esc(n.process_name)}</td>
+                <td class="mono">${n.pid}</td>
+                <td><span class="badge ${n.proto === 'UDP' ? 'badge-warn' : 'badge-muted'}">${esc(n.proto || 'TCP')}</span></td>
+                <td class="mono">${esc(n.remote_ip)}:${n.remote_port}</td>
+                <td>${n.allowed ? `<span class="badge badge-ok">${t('b_allowed')}</span>` : `<span class="badge badge-muted">${t('b_unreg')}</span>`}</td>
+                <td class="actions-cell">
+                  ${!n.allowed ? `<button class="btn btn-sm" data-act="allow-app" data-name="${esc(n.process_name)}" data-mic="0" data-cam="0" data-net="1">${t('act_allow_net')}</button>` : ''}
+                  <button class="btn btn-sm btn-danger" data-act="kill-pid" data-pid="${n.pid}" data-name="${esc(n.process_name)}">${t('act_kill')}</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+      }
+    }
+
+    async function refreshAllowlist() {
+      const data = await fetch('/api/allowlist').then(r => r.json());
+      document.getElementById('stat-rules').textContent = `${data.apps.length} / ${data.webs.length}`;
+
+      const appsBox = document.getElementById('allowed-apps-list');
+      appsBox.innerHTML = data.apps.length ? `<table>
+        <thead><tr><th>${t('th_app')}</th><th>${t('th_scope')}</th><th>${t('th_note')}</th><th>${t('th_delete')}</th></tr></thead>
+        <tbody>${data.apps.map(a => `
+          <tr>
+            <td><strong>${esc(a.display_name)}</strong> <span class="mono" style="color:var(--muted)">(${esc(a.name)})</span></td>
+            <td>
+              ${a.allow_mic ? `<span class="badge badge-ok">${t('w_mic')}</span> ` : ''}
+              ${a.allow_camera ? `<span class="badge badge-ok">${t('w_cam')}</span> ` : ''}
+              ${a.allow_network ? `<span class="badge badge-ok">${t('w_net')}</span>` : ''}
+            </td>
+            <td>${esc(a.note || '-')}</td>
+            <td><button class="btn btn-sm btn-danger" onclick="deleteRule('apps', ${a.id})">${t('act_del')}</button></td>
+          </tr>`).join('')}
+        </tbody></table>` : `<div class="empty">${t('empty_apps')}</div>`;
+
+      const websBox = document.getElementById('allowed-webs-list');
+      websBox.innerHTML = data.webs.length ? `<table>
+        <thead><tr><th>${t('th_domain')}</th><th>${t('th_scope')}</th><th>${t('th_note')}</th><th>${t('th_delete')}</th></tr></thead>
+        <tbody>${data.webs.map(w => `
+          <tr>
+            <td class="mono"><strong>${esc(w.domain)}</strong></td>
+            <td>
+              ${w.allow_mic ? `<span class="badge badge-ok">${t('w_mic')}</span> ` : ''}
+              ${w.allow_camera ? `<span class="badge badge-ok">${t('w_cam')}</span> ` : ''}
+              ${w.allow_network ? `<span class="badge badge-ok">${t('w_net')}</span>` : ''}
+            </td>
+            <td>${esc(w.note || '-')}</td>
+            <td><button class="btn btn-sm btn-danger" onclick="deleteRule('webs', ${w.id})">${t('act_del')}</button></td>
+          </tr>`).join('')}
+        </tbody></table>` : `<div class="empty">${t('empty_webs')}</div>`;
+
+      const lanIpBox = document.getElementById('allowed-lan-ips-list');
+      const lanIps = data.lan_ips || [];
+      if (lanIpBox) {
+        lanIpBox.innerHTML = lanIps.length ? `<table>
+          <thead><tr><th>IP</th><th>${t('th_alias')}</th><th>${t('th_note')}</th><th>${t('th_delete')}</th></tr></thead>
+          <tbody>${lanIps.map(l => `
+            <tr>
+              <td class="mono"><strong>${esc(l.ip)}</strong></td>
+              <td>${esc(l.label)}</td>
+              <td>${esc(l.note || '-')}</td>
+              <td><button class="btn btn-sm btn-danger" onclick="deleteRule('lan-ips', ${l.id})">${t('act_del')}</button></td>
+            </tr>`).join('')}
+          </tbody></table>` : `<div class="empty">${t('empty_lan_rules')}</div>`;
+      }
+    }
+
+    function localizeEventDetail(e) {
+      const raw = String(e.detail || '');
+      if (currentLang === 'ko') return raw;
+      const proc = e.process_name || '';
+      const target = e.target || '';
+      if (e.category === 'exfiltration') {
+        const mbMatch = raw.match(/([0-9.]+)\s*MB/i);
+        const mb = mbMatch ? mbMatch[1] : target;
+        const appsMatch = raw.match(/\((?:고트래픽 미허용 앱|미허용 외부 연결 앱|고트래픽 앱|미허용 통신 앱):\s*([^)]+)\)/);
+        const apps = appsMatch ? appsMatch[1] : proc;
+        const isCorrelated = e.severity === 'alert';
+        const tpl = {
+          en: isCorrelated ? `[Possible File Exfiltration] Sensitive folder activity + ${mb} MB upload spike (${apps})` : `High outbound upload detected: ${mb} MB in 10s (${apps})`,
+          ja: isCorrelated ? `[ファイル外部流出の疑い] 重要フォルダ異常 + 10秒間で ${mb} MB 送信急増 (${apps})` : `大量アップロード検知: 直近10秒で ${mb} MB 送信 (${apps})`,
+          zh: isCorrelated ? `[疑似文件外泄] 敏感文件夹异常 + 10秒上传激增 ${mb} MB (${apps})` : `检测到大量外部上传: 近10秒发送 ${mb} MB (${apps})`,
+          es: isCorrelated ? `[Posible fuga de archivos] Actividad en carpeta sensible + pico de ${mb} MB (${apps})` : `Subida externa alta detectada: ${mb} MB en 10s (${apps})`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'network') {
+        const tpl = {
+          en: `Outbound connection established (${target})`,
+          ja: `外部ネットワーク接続 (${target})`,
+          zh: `建立外部网络连接 (${target})`,
+          es: `Conexión externa establecida (${target})`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'mic' || e.category === 'camera') {
+        const dev = e.category === 'mic' ? t('w_mic') : t('w_cam');
+        const ctx = target ? ` (${target})` : '';
+        const tpl = {
+          en: `${proc}${ctx} started using ${dev}`,
+          ja: `${proc}${ctx} が${dev}の使用を開始しました`,
+          zh: `${proc}${ctx} 开始使用${dev}`,
+          es: `${proc}${ctx} comenzó a usar ${dev}`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'file') {
+        const tpl = {
+          en: `Sensitive folder anomaly detected (${target || proc})`,
+          ja: `重要フォルダの異常を検知 (${target || proc})`,
+          zh: `检测到敏感文件夹异常 (${target || proc})`,
+          es: `Anomalía detectada en carpeta sensible (${target || proc})`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'startup') {
+        const tpl = {
+          en: `Startup entry modified/added (${target}: ${proc})`,
+          ja: `スタートアップ項目の追加・改ざん (${target}: ${proc})`,
+          zh: `检测到启动项新增或篡改 (${target}: ${proc})`,
+          es: `Programa de inicio añadido/modificado (${target}: ${proc})`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'usb') {
+        const isWrite = e.severity === 'alert';
+        const tpl = {
+          en: isWrite ? `File copy/write detected to USB drive (${target})` : `Removable USB drive connected (${target})`,
+          ja: isWrite ? `USBドライブ(${target})へのファイルコピーを検知` : `新しいUSBドライブ(${target})が接続されました`,
+          zh: isWrite ? `检测到向 USB 磁盘(${target})拷贝/写入文件` : `检测到新的 USB 移动磁盘接入 (${target})`,
+          es: isWrite ? `Copia/escritura de archivo detectada en USB (${target})` : `Unidad USB conectada (${target})`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'lan_inbound') {
+        const tpl = {
+          en: `Another LAN PC connected to this computer (${target} via ${proc})`,
+          ja: `社内LANの別PCからこのPCへ接続されました (${target} / ${proc})`,
+          zh: `检测到局域网其他电脑连入本机 (${target} / ${proc})`,
+          es: `Otro PC de la red local se conectó a este equipo (${target} vía ${proc})`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      if (e.category === 'action') {
+        const tpl = {
+          en: `Action executed on ${proc}`,
+          ja: `${proc} に対して措置を実行しました`,
+          zh: `已对 ${proc} 执行处置操作`,
+          es: `Acción ejecutada en ${proc}`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
+      return raw;
+    }
+
+    async function refreshEvents() {
+      const cat = document.getElementById('filter-cat').value;
+      const incSup = document.getElementById('filter-suppressed').checked ? '1' : '0';
+      const data = await fetch(`/api/events?category=${encodeURIComponent(cat)}&include_suppressed=${incSup}`).then(r => r.json());
+      const list = data.events || [];
+
+      const tlBox = document.getElementById('timeline-container');
+      tlBox.innerHTML = list.length ? `<table>
+        <thead><tr><th>${t('th_time')}</th><th>${t('th_cat')}</th><th>${t('th_proc')}</th><th>${t('th_detail')}</th><th>${t('th_status')}</th><th>${t('th_action')}</th></tr></thead>
+        <tbody>${list.map(e => `
+          <tr>
+            <td class="mono">${fmtTime(e.ts)}</td>
+            <td><span class="badge ${e.severity === 'alert' ? 'badge-alert' : e.severity === 'warn' ? 'badge-warn' : 'badge-muted'}">${esc(e.category)}</span></td>
+            <td class="mono">${esc(e.process_name)}</td>
+            <td>${esc(localizeEventDetail(e))}</td>
+            <td>${e.suppressed ? `<span class="badge badge-ok">${t('b_allowed')}</span>` : `<span class="badge badge-alert">${t('b_alert')}</span>`}</td>
+            <td class="actions-cell">
+              ${(!e.suppressed && (e.category === 'mic' || e.category === 'camera')) ? `<button class="btn btn-sm" data-act="allow-app" data-name="${esc(e.process_name)}" data-mic="${e.category==='mic'?1:0}" data-cam="${e.category==='camera'?1:0}" data-net="1">${t('act_allow_app')}</button>` : ''}
+              ${(!e.suppressed && e.target && (e.category === 'mic' || e.category === 'camera')) ? `<button class="btn btn-sm" data-act="allow-web" data-domain="${esc(e.target)}" data-mic="${e.category==='mic'?1:0}" data-cam="${e.category==='camera'?1:0}" data-net="1">${t('act_allow_web')}</button>` : ''}
+              ${(!e.suppressed && e.process_name && e.process_name.toLowerCase().endsWith('.exe')) ? `<button class="btn btn-sm btn-danger" data-act="kill-name" data-name="${esc(e.process_name)}">${t('act_kill')}</button>` : ''}
+            </td>
+          </tr>`).join('')}
+        </tbody></table>` : `<div class="empty">${t('empty_events')}</div>`;
+
+      // Recent unallowed alerts card on Live tab
+      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound']);
+      const alerts = list.filter(e => !e.suppressed && alertCats.has(e.category)).slice(0, 10);
+      const alertBox = document.getElementById('recent-alerts-container');
+      alertBox.innerHTML = alerts.length ? `<table>
+        <thead><tr><th>${t('th_time')}</th><th>${t('th_cat')}</th><th>${t('th_proc')}</th><th>${t('th_detail')}</th><th>${t('th_action')}</th></tr></thead>
+        <tbody>${alerts.map(e => `
+          <tr>
+            <td class="mono">${fmtTime(e.ts)}</td>
+            <td><span class="badge ${e.severity === 'alert' ? 'badge-alert' : 'badge-warn'}">${esc(e.category)}</span></td>
+            <td class="mono">${esc(e.process_name)}</td>
+            <td>${esc(localizeEventDetail(e))}</td>
+            <td class="actions-cell">
+              ${(e.category === 'mic' || e.category === 'camera') ? `<button class="btn btn-sm" data-act="allow-app" data-name="${esc(e.process_name)}" data-mic="${e.category==='mic'?1:0}" data-cam="${e.category==='camera'?1:0}" data-net="1">${t('act_allow_app')}</button>` : ''}
+              ${(e.target && (e.category === 'mic' || e.category === 'camera')) ? `<button class="btn btn-sm" data-act="allow-web" data-domain="${esc(e.target)}" data-mic="${e.category==='mic'?1:0}" data-cam="${e.category==='camera'?1:0}" data-net="1">${t('act_allow_web')}</button>` : ''}
+              ${(e.process_name && e.process_name.toLowerCase().endsWith('.exe')) ? `<button class="btn btn-sm btn-danger" data-act="kill-name" data-name="${esc(e.process_name)}">${t('act_kill')}</button>` : ''}
+            </td>
+          </tr>`).join('')}
+        </tbody></table>` : `<div class="empty">${t('empty_alerts')}</div>`;
+    }
+
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (act === 'allow-app') {
+        quickAddApp(btn.dataset.name, btn.dataset.name, btn.dataset.mic === '1', btn.dataset.cam === '1', btn.dataset.net === '1');
+      } else if (act === 'allow-web') {
+        quickAddWeb(btn.dataset.domain, btn.dataset.mic === '1', btn.dataset.cam === '1', btn.dataset.net === '1');
+      } else if (act === 'block-fw') {
+        blockFirewall(btn.dataset.path, btn.dataset.name);
+      } else if (act === 'kill-pid') {
+        killProcess(Number(btn.dataset.pid), btn.dataset.name);
+      } else if (act === 'kill-name') {
+        killProcess(0, btn.dataset.name);
+      }
+    });
+
+    function fmtBytes(b) {
+      const n = Number(b || 0);
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB';
+      return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    async function refreshUsbTransfers() {
+      const box = document.getElementById('usb-transfers-list');
+      if (!box) return;
+      try {
+        const data = await fetch('/api/usb/transfers').then(r => r.json());
+        const list = data.transfers || [];
+        box.innerHTML = list.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>${t('th_time')}</th><th>${t('th_drive')}</th><th>${t('th_filename')}</th><th>${t('th_size')}</th><th>${t('th_approval')}</th></tr></thead>
+          <tbody>${list.map(r => `
+            <tr>
+              <td class="mono">${fmtTime(r.ts)}</td>
+              <td class="mono">${esc(r.drive)} <span style="color:var(--muted)">(${esc(r.drive_label)})</span></td>
+              <td><strong>${esc(r.file_name)}</strong><div class="mono" style="color:var(--muted); font-size:11px;">${esc(r.file_path)}</div></td>
+              <td class="mono">${fmtBytes(r.size_bytes)}</td>
+              <td>${r.approved ? `<span class="badge badge-ok">${t('usb_st_approved')}</span> ${esc(r.approval_reason || '')}` : `<span class="badge badge-alert">${t('b_unallowed')}</span>`}</td>
+            </tr>`).join('')}
+          </tbody></table></div>` : `<div class="empty">${t('empty_usb_log')}</div>`;
+      } catch (err) {}
+    }
+
+    async function refreshAll() {
+      await Promise.all([refreshStatus(), refreshAllowlist(), refreshEvents(), refreshRunningApps(false), refreshSecurity(), refreshDesktop(), refreshUsbTransfers()]);
+    }
+
+    refreshAll();
+    setInterval(refreshStatus, 2500);
+    setInterval(refreshEvents, 4000);
+    setInterval(refreshUsbTransfers, 4000);
+  </script>
+</body>
+</html>

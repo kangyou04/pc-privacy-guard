@@ -1,0 +1,418 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from guard.actions import terminate_process_by_name, terminate_process_by_pid
+from guard.engine import GuardEngine
+from guard.i18n import SUPPORTED_LANGUAGES, get_widget_strings
+from guard.monitors import (
+    extract_domain_from_title_or_url,
+    extract_domain_from_url_only,
+    is_public_ip,
+    parse_lan_inbound_connections,
+    parse_netstat_output,
+    parse_netstat_udp_output,
+    parse_nonpackaged_subkey,
+)
+from guard.rules import RuleEngine, domain_matches
+from guard.security_monitors import (
+    ProcessIoTracker,
+    SensitiveFolderMonitor,
+    UploadTrafficMonitor,
+    UsbDriveInfo,
+    UsbStorageMonitor,
+    parse_netstat_e_bytes,
+)
+from guard.server import GuardHTTPServer
+from guard.storage import GuardStorage, normalize_app_name, normalize_domain
+from guard.sysmon_monitor import parse_sysmon_events_xml
+from guard.tray import clear_session_token, read_session_token, write_session_token
+
+
+class TestGuardCore(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "test.db"
+        self.storage = GuardStorage(self.db_path)
+        self.rules = RuleEngine(self.storage)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_normalization_and_domain_matching(self) -> None:
+        self.assertEqual(
+            normalize_app_name(r"C:\Program Files\Discord\Discord.exe"), "discord.exe"
+        )
+        self.assertEqual(
+            normalize_domain("https://www.ChatGPT.com/c/12345?foo=1"), "chatgpt.com"
+        )
+        self.assertTrue(domain_matches("chatgpt.com", "chatgpt.com"))
+        self.assertTrue(domain_matches("voice.chatgpt.com", "chatgpt.com"))
+        # 스푸핑 도메인은 차단되어야 함
+        self.assertFalse(domain_matches("evilchatgpt.com", "chatgpt.com"))
+        self.assertFalse(domain_matches("chatgpt.com.evil.net", "chatgpt.com"))
+
+    def test_allow_app_per_category(self) -> None:
+        # Discord에 마이크만 허용, 카메라는 미허용
+        self.storage.upsert_allowed_app(
+            name="Discord.exe",
+            display_name="Discord",
+            allow_mic=True,
+            allow_camera=False,
+            allow_network=True,
+        )
+        mic_res = self.rules.evaluate(category="mic", process_name="discord.exe")
+        cam_res = self.rules.evaluate(category="camera", process_name="discord.exe")
+        self.assertTrue(mic_res.allowed)
+        self.assertEqual(mic_res.matched_rule, "app:discord.exe")
+        self.assertFalse(cam_res.allowed)
+
+    def test_allow_web_for_browser_mic(self) -> None:
+        # 브라우저는 전체 허용하지 않고 chatgpt.com만 마이크 허용
+        self.storage.upsert_allowed_web(
+            domain="https://chatgpt.com/chat",
+            allow_mic=True,
+            allow_camera=False,
+            allow_network=True,
+        )
+        ok_res = self.rules.evaluate(
+            category="mic", process_name="chrome.exe", domain="chatgpt.com"
+        )
+        bad_res = self.rules.evaluate(
+            category="mic", process_name="chrome.exe", domain="unknown-site.xyz"
+        )
+        bg_res = self.rules.evaluate(
+            category="mic", process_name="chrome.exe", domain=""
+        )
+        self.assertTrue(ok_res.allowed)
+        self.assertEqual(ok_res.matched_rule, "web:chatgpt.com")
+        self.assertFalse(bad_res.allowed)
+        self.assertFalse(bg_res.allowed)
+
+    def test_registry_and_netstat_parsers(self) -> None:
+        name, path = parse_nonpackaged_subkey(
+            "C:#Program Files#Google#Chrome#Application#chrome.exe"
+        )
+        self.assertEqual(name, "chrome.exe")
+        self.assertEqual(path, r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+
+        self.assertEqual(
+            extract_domain_from_title_or_url("https://gemini.google.com/app"),
+            "gemini.google.com",
+        )
+        self.assertEqual(
+            extract_domain_from_title_or_url("ChatGPT - Google Chrome"), "chatgpt.com"
+        )
+
+        self.assertFalse(is_public_ip("127.0.0.1"))
+        self.assertFalse(is_public_ip("192.168.0.10"))
+        self.assertTrue(is_public_ip("8.8.8.8"))
+
+        sample_netstat = """
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    127.0.0.1:5000         127.0.0.1:5001         ESTABLISHED     100
+  TCP    192.168.0.5:51234      192.168.0.1:443        ESTABLISHED     200
+  TCP    192.168.0.5:51235      142.250.196.142:443    ESTABLISHED     300
+  TCP    192.168.0.5:51236      142.250.196.142:443    TIME_WAIT       300
+"""
+        conns = parse_netstat_output(sample_netstat, proc_map={300: "chrome.exe"})
+        self.assertEqual(len(conns), 1)
+        self.assertEqual(conns[0].process_name, "chrome.exe")
+        self.assertEqual(conns[0].remote_ip, "142.250.196.142")
+        self.assertEqual(conns[0].remote_port, 443)
+
+    def test_http_api_allowlist_crud(self) -> None:
+        engine = GuardEngine(self.storage)
+        web_dir = Path(__file__).resolve().parent.parent / "web"
+        srv = GuardHTTPServer(
+            ("127.0.0.1", 0), storage=self.storage, engine=engine, web_dir=web_dir
+        )
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1) HTML 로드 및 CSRF 토큰 주입 확인
+            with urlopen(f"http://127.0.0.1:{port}/") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                html = resp.read().decode("utf-8")
+                self.assertIn("PC Privacy Guard", html)
+                self.assertIn(srv.csrf_token, html)
+
+            auth_headers = {
+                "Content-Type": "application/json",
+                "X-Guard-Token": srv.csrf_token,
+            }
+
+            # 1-b) 보안 테스트: CSRF 토큰 없는 POST 차단 (403)
+            bad_req = Request(
+                f"http://127.0.0.1:{port}/api/allowlist/apps",
+                data=json.dumps({"name": "evil.exe"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(bad_req)
+            self.assertEqual(ctx.exception.code, 403)
+
+            # 1-c) 보안 테스트: 외부 Origin 차단 (403)
+            cross_req = Request(
+                f"http://127.0.0.1:{port}/api/allowlist/apps",
+                data=json.dumps({"name": "evil.exe"}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Guard-Token": srv.csrf_token,
+                    "Origin": "https://evil.example",
+                },
+                method="POST",
+            )
+            with self.assertRaises(HTTPError) as ctx2:
+                urlopen(cross_req)
+            self.assertEqual(ctx2.exception.code, 403)
+
+            # 2) 허용 앱 추가
+            req = Request(
+                f"http://127.0.0.1:{port}/api/allowlist/apps",
+                data=json.dumps(
+                    {"name": "valorant.exe", "display_name": "Valorant", "allow_mic": True}
+                ).encode("utf-8"),
+                headers=auth_headers,
+                method="POST",
+            )
+            with urlopen(req) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(data["ok"])
+                app_id = data["item"]["id"]
+
+            # 3) 허용 웹 추가 (전체 URL 링크 붙여넣기 테스트)
+            req_w = Request(
+                f"http://127.0.0.1:{port}/api/allowlist/webs",
+                data=json.dumps(
+                    {"domain": "https://www.chatgpt.com/c/abc-123?model=gpt", "allow_mic": True}
+                ).encode("utf-8"),
+                headers=auth_headers,
+                method="POST",
+            )
+            with urlopen(req_w) as resp:
+                data_w = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(data_w["ok"])
+                self.assertEqual(data_w["item"]["domain"], "chatgpt.com")
+                web_id = data_w["item"]["id"]
+
+            # 3-b) 실행 중인 앱 드롭다운 API 확인
+            with urlopen(f"http://127.0.0.1:{port}/api/running-apps") as resp:
+                ra = json.loads(resp.read().decode("utf-8"))
+                self.assertIsInstance(ra.get("apps"), list)
+                self.assertGreater(len(ra["apps"]), 0)
+
+            # 4) 조회 확인
+            with urlopen(f"http://127.0.0.1:{port}/api/allowlist") as resp:
+                al = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(al["apps"]), 1)
+                self.assertEqual(len(al["webs"]), 1)
+
+            # 5) 삭제 확인
+            for kind, item_id in (("apps", app_id), ("webs", web_id)):
+                del_req = Request(
+                    f"http://127.0.0.1:{port}/api/allowlist/{kind}/{item_id}",
+                    headers={"X-Guard-Token": srv.csrf_token},
+                    method="DELETE",
+                )
+                with urlopen(del_req) as resp:
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["ok"])
+
+            # 5-b) 보안 테스트: 시스템 핵심 프로세스 및 자기 자신 종료 차단
+            self.assertFalse(terminate_process_by_pid(os.getpid())["ok"])
+            self.assertFalse(terminate_process_by_pid(99999, "lsass.exe")["ok"])
+            self.assertFalse(terminate_process_by_name("explorer.exe")["ok"])
+            self.assertFalse(terminate_process_by_name("bad.exe & calc")["ok"])
+
+            # 6) 보안 API (감시 폴더 & 시작프로그램) 및 데스크톱 위젯/자동실행 상태 API 확인
+            with urlopen(f"http://127.0.0.1:{port}/api/security") as resp:
+                sec = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("folders", sec)
+                self.assertIn("startup_items", sec)
+
+            with urlopen(f"http://127.0.0.1:{port}/api/desktop") as resp:
+                desk = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("autostart", desk)
+                self.assertIn("enabled", desk["autostart"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_upload_spike_and_sensitive_folder_monitors(self) -> None:
+        # 1) netstat -e 파서 검증 (영문/한글)
+        self.assertEqual(
+            parse_netstat_e_bytes("Bytes   1000   2000\n"), (1000, 2000)
+        )
+        self.assertEqual(
+            parse_netstat_e_bytes("바이트   5000   9000\n"), (5000, 9000)
+        )
+
+        # 2) 업로드 급증 탐지 검증 (10초 내 6MB 전송 → 임계치 5MB 초과)
+        um = UploadTrafficMonitor(window_sec=10.0)
+        s0 = um.update_counters(100.0, 1000, 1000, threshold_mb=5.0)
+        self.assertFalse(s0.spike_detected)
+        s1 = um.update_counters(105.0, 2000, 1000 + 6 * 1024 * 1024, threshold_mb=5.0)
+        self.assertTrue(s1.spike_detected)
+        self.assertGreaterEqual(s1.window_upload_mb, 6.0)
+
+        # 3) 민감 폴더 감시 검증 (압축 파일 생성 + .env 파일 변경 탐지)
+        with tempfile.TemporaryDirectory() as watch_dir:
+            fm = SensitiveFolderMonitor(use_realtime_events=False)
+            # 최초 스냅샷(baseline)
+            self.assertEqual(fm.scan_folders([watch_dir]), [])
+            # 스틸러 패턴: 압축파일 생성 + .env 파일 생성
+            (Path(watch_dir) / "stolen_docs.zip").write_bytes(b"PK\x03\x04" * 100)
+            (Path(watch_dir) / ".env").write_text("SECRET=123", encoding="utf-8")
+            alerts = fm.scan_folders([watch_dir])
+            kinds = {a.kind for a in alerts}
+            self.assertIn("archive_created", kinds)
+            self.assertIn("sensitive_changed", kinds)
+
+    def test_p0_security_and_i18n_and_udp(self) -> None:
+        # 1) P0 창 제목 스푸핑 차단: 제목만 'ChatGPT'면 URL 검증 도메인은 빈 문자열이어야 함
+        self.assertEqual(extract_domain_from_url_only("ChatGPT - Free Voice"), "")
+        self.assertEqual(extract_domain_from_url_only("https://chatgpt.com/c/1"), "chatgpt.com")
+
+        # 2) P0 세션 토큰 파일 쓰기/읽기/삭제
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            write_session_token(p, "tok_secret_123")
+            self.assertEqual(read_session_token(p), "tok_secret_123")
+            clear_session_token(p)
+            self.assertEqual(read_session_token(p), "")
+
+        # 3) UDP 파서 확인
+        udp_out = "  UDP    192.168.0.5:55000     142.250.196.142:443    444\n"
+        u_conns = parse_netstat_udp_output(udp_out, proc_map={444: "chrome.exe"})
+        self.assertEqual(len(u_conns), 1)
+        self.assertEqual(u_conns[0].proto, "UDP")
+
+        # 4) 프로세스 I/O 추적기 (현재 PID 조회 가능 여부)
+        tracker = ProcessIoTracker()
+        tracker.rank_processes({os.getpid(): "python.exe"})
+
+        # 5) 5개 언어(ko, en, ja, zh, es) 사전 키 완전성 확인
+        base_keys = set(get_widget_strings("ko").keys())
+        for code in SUPPORTED_LANGUAGES:
+            self.assertEqual(set(get_widget_strings(code).keys()), base_keys)
+
+    def test_sysmon_xml_parser(self) -> None:
+        sample_xml = """
+        <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System><EventID>3</EventID><EventRecordID>101</EventRecordID></System>
+          <EventData>
+            <Data Name="Image">C:\\Tools\\stealer.exe</Data>
+            <Data Name="Protocol">udp</Data>
+            <Data Name="DestinationIp">192.168.0.10</Data>
+            <Data Name="DestinationPort">443</Data>
+          </EventData>
+        </Event>
+        <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System><EventID>3</EventID><EventRecordID>102</EventRecordID></System>
+          <EventData>
+            <Data Name="Image">C:\\Tools\\stealer.exe</Data>
+            <Data Name="Protocol">tcp</Data>
+            <Data Name="DestinationIp">8.8.4.4</Data>
+            <Data Name="DestinationHostname">upload.evil.example</Data>
+            <Data Name="DestinationPort">443</Data>
+          </EventData>
+        </Event>
+        <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System><EventID>1</EventID><EventRecordID>103</EventRecordID></System>
+          <EventData>
+            <Data Name="Image">C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe</Data>
+            <Data Name="CommandLine">powershell.exe -EncodedCommand SQBFAFgA</Data>
+          </EventData>
+        </Event>
+        <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System><EventID>11</EventID><EventRecordID>104</EventRecordID></System>
+          <EventData>
+            <Data Name="Image">C:\\Tools\\archiver.exe</Data>
+            <Data Name="TargetFilename">C:\\Users\\USER\\Documents\\leak.zip</Data>
+          </EventData>
+        </Event>
+        """
+        events = parse_sysmon_events_xml(sample_xml)
+        # 사설 IP(101)는 제외되고 102(외부연결), 103(인코딩 PS), 104(.zip 생성) 3건만 탐지되어야 함
+        self.assertEqual([e.record_id for e in events], [102, 103, 104])
+        self.assertEqual(events[0].domain, "upload.evil.example")
+        self.assertEqual(events[1].severity, "alert")
+        self.assertEqual(events[2].category, "file")
+
+    def test_usb_and_lan_inbound_monitors(self) -> None:
+        # 1) USB 연결 감지 테스트
+        um = UsbStorageMonitor(use_realtime_events=False)
+        snap0, alerts0 = um.scan(detected_drives=[])
+        self.assertEqual(snap0, [])
+        self.assertEqual(alerts0, [])
+        snap1, alerts1 = um.scan(detected_drives=[UsbDriveInfo("E:\\", "CORP_USB")])
+        self.assertEqual(len(snap1), 1)
+        self.assertEqual(len(alerts1), 1)
+        self.assertEqual(alerts1[0].kind, "usb_connected")
+
+        # 2) 사내망(LAN) 다른 PC 인바운드 접속 감지 테스트 (SMB 445, RDP 3389 탐지 / 로컬 127.0.0.1 및 아웃바운드 제외)
+        sample_lan = """
+  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4
+  TCP    0.0.0.0:3389           0.0.0.0:0              LISTENING       1200
+  TCP    192.168.1.10:445       192.168.1.55:51000     ESTABLISHED     4
+  TCP    192.168.1.10:3389      10.0.0.22:60123        ESTABLISHED     1200
+  TCP    192.168.1.10:55000     192.168.1.1:443        ESTABLISHED     3000
+  TCP    127.0.0.1:445          127.0.0.1:52000        ESTABLISHED     4
+"""
+        lan_conns = parse_lan_inbound_connections(
+            sample_lan, proc_map={4: "system", 1200: "svchost.exe", 3000: "chrome.exe"}
+        )
+        self.assertEqual(len(lan_conns), 2)
+        ips = {c.remote_ip for c in lan_conns}
+        self.assertEqual(ips, {"192.168.1.55", "10.0.0.22"})
+
+    def test_allowed_lan_ip_and_usb_admin_pin_approval(self) -> None:
+        # 1) 허용 사내 IP 등록 및 공인 IP 거부 검증
+        row = self.storage.upsert_allowed_lan_ip(ip="192.168.10.2", label="IT Server")
+        self.assertEqual(row["ip"], "192.168.10.2")
+        with self.assertRaises(ValueError):
+            self.storage.upsert_allowed_lan_ip(ip="8.8.8.8")
+        self.assertTrue(self.storage.delete_allowed_lan_ip(row["id"]))
+
+        # 2) 관리자 PIN PBKDF2 해시 저장 및 검증
+        self.assertFalse(self.storage.has_usb_admin_pin())
+        self.storage.set_usb_admin_pin("2468")
+        self.assertTrue(self.storage.has_usb_admin_pin())
+        self.assertTrue(self.storage.verify_usb_admin_pin("2468"))
+        self.assertFalse(self.storage.verify_usb_admin_pin("9999"))
+        # 평문 PIN이 DB에 그대로 저장되지 않았는지 확인
+        raw_hash = self.storage.get_settings()["usb_admin_pin_hash"]
+        self.assertNotIn("2468", raw_hash)
+
+        # 3) USB 파일 반출 세부 감사 로그 저장/조회 검증
+        self.storage.add_usb_transfer(
+            drive="E:\\",
+            drive_label="CORP_USB",
+            file_name="report.pdf",
+            file_path="E:\\report.pdf",
+            size_bytes=2_048_576,
+            approved=True,
+            approval_reason="Design · Client delivery",
+        )
+        rows = self.storage.list_usb_transfers(limit=10)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["file_name"], "report.pdf")
+        self.assertEqual(rows[0]["size_bytes"], 2_048_576)
+        self.assertEqual(rows[0]["approved"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
