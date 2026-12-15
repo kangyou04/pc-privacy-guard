@@ -120,6 +120,21 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
 
+        if path == "/favicon.ico":
+            ico_file = self.server.web_dir.parent / "assets" / "pc_privacy_guard.ico"
+            if ico_file.is_file():
+                data = ico_file.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self._send_security_headers()
+                self.send_header("Content-Type", "image/x-icon")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.send_error(HTTPStatus.NOT_FOUND, "favicon not found")
+            return
+
         if path == "/" or path == "/index.html":
             index_file = self.server.web_dir / "index.html"
             if not index_file.is_file():

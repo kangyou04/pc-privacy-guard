@@ -21,7 +21,7 @@ if str(BASE_DIR) not in sys.path:
 
 from guard.i18n import get_widget_strings, normalize_lang
 from guard.monitors import BROWSER_PROCESSES
-from guard.tray import read_session_token
+from guard.tray import open_dashboard_window, read_session_token
 
 _ERROR_ALREADY_EXISTS = 183
 
@@ -152,7 +152,7 @@ class PrivacyGuardWidget:
         self.btn_open = tk.Button(
             self.top,
             text=self.s["dashboard"],
-            command=lambda: webbrowser.open(f"{self.base_url}/"),
+            command=lambda: open_dashboard_window(f"{self.base_url}/"),
             bg="#1f2630",
             fg="#e6edf3",
             activebackground="#388bfd",
@@ -467,7 +467,7 @@ class PrivacyGuardWidget:
             ).pack(side="left", padx=(0, 6))
 
             tk.Button(
-                btn_row, text=self.s["dashboard"], command=lambda: webbrowser.open(f"{self.base_url}/"),
+                btn_row, text=self.s["dashboard"], command=lambda: open_dashboard_window(f"{self.base_url}/"),
                 bg="#1f2630", fg="#e6edf3", bd=0, font=("Malgun Gothic", 9),
                 cursor="hand2", padx=8, pady=5,
             ).pack(side="right")
@@ -548,7 +548,7 @@ class PrivacyGuardWidget:
         ).pack(side="left", padx=(0, 6))
 
         tk.Button(
-            btn_row, text=self.s["dashboard"], command=lambda: webbrowser.open(f"{self.base_url}/"),
+            btn_row, text=self.s["dashboard"], command=lambda: open_dashboard_window(f"{self.base_url}/"),
             bg="#1f2630", fg="#e6edf3", bd=0, font=("Malgun Gothic", 9),
             cursor="hand2", padx=8, pady=5,
         ).pack(side="right")

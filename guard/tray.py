@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +116,66 @@ def set_autostart(enabled: bool, app_py: Path, *, with_widget: bool = True) -> d
         return {"ok": False, "enabled": False, "message": f"시작프로그램 설정 실패: {exc}"}
 
 
+def find_app_browser() -> str | None:
+    """Windows 기본 내장 Edge 또는 Chrome 실행 파일 경로를 찾는다."""
+    candidates: list[Path] = []
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    local_app = os.environ.get("LOCALAPPDATA", "")
+
+    candidates.extend(
+        [
+            Path(pf86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(pf) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(pf86) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        ]
+    )
+    if local_app:
+        candidates.append(Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe")
+
+    for p in candidates:
+        if p.is_file():
+            return str(p)
+
+    for exe_name in ("msedge", "chrome"):
+        found = shutil.which(exe_name)
+        if found:
+            return found
+    return None
+
+
+def open_dashboard_window(
+    url: str = "http://127.0.0.1:8765/",
+    *,
+    width: int = 1260,
+    height: int = 840,
+) -> bool:
+    """대시보드를 주소창·탭 없는 독립 프로그램 창(--app 모드)으로 연다."""
+    target = url.rstrip("/") + "/"
+    browser = find_app_browser()
+    if browser:
+        try:
+            subprocess.Popen(
+                [
+                    browser,
+                    f"--app={target}",
+                    f"--window-size={width},{height}",
+                    "--new-window",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except Exception:
+            pass
+    try:
+        webbrowser.open(target)
+        return True
+    except Exception:
+        return False
+
+
 def launch_widget_process(base_dir: Path, url: str = "http://127.0.0.1:8765") -> dict[str, Any]:
     """미니 위젯을 별도 프로세스로 실행한다 (frozen EXE와 소스 실행 모두 지원)."""
     run_dir = _runtime_base_dir(base_dir)
@@ -159,6 +221,13 @@ def launch_tray_icon_process(
         else ""
     )
 
+    app_browser = (find_app_browser() or "").replace("'", "''")
+    open_dash_ps = (
+        f"Start-Process -FilePath '{app_browser}' -ArgumentList '--app={safe_url}/ --window-size=1260,840 --new-window'"
+        if app_browser
+        else f"Start-Process '{safe_url}/'"
+    )
+
     ps_script = f"""
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -190,7 +259,7 @@ $notify.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itemDash = $menu.Items.Add('Open Dashboard')
-$itemDash.Add_Click({{ Start-Process '{safe_url}/' }})
+$itemDash.Add_Click({{ {open_dash_ps} }})
 
 $itemWidget = $menu.Items.Add('Open Mini Widget')
 $itemWidget.Add_Click({{ Start-Process -FilePath '{widget_exe}' -ArgumentList '{widget_args}' -WindowStyle Hidden }})

@@ -15,6 +15,7 @@ from guard.tray import (
     clear_session_token,
     launch_tray_icon_process,
     launch_widget_process,
+    open_dashboard_window,
     write_session_token,
 )
 
@@ -85,10 +86,7 @@ def main() -> int:
     if mutex is None:
         print(f"[PC Privacy Guard] 이미 실행 중입니다: {url}/")
         if not args.no_browser:
-            try:
-                webbrowser.open(f"{url}/")
-            except Exception:
-                pass
+            open_dashboard_window(f"{url}/")
         return 0
 
     res_dir, base_dir = _app_dirs()
@@ -120,10 +118,7 @@ def main() -> int:
         launch_widget_process(base_dir, url=url)
 
     if not args.no_browser:
-        try:
-            webbrowser.open(f"{url}/")
-        except Exception:
-            pass
+        open_dashboard_window(f"{url}/")
 
     def _cleanup() -> None:
         engine.stop()
