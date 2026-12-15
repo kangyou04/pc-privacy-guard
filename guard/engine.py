@@ -492,9 +492,25 @@ class GuardEngine:
                 unallowed_net_apps = [name for name, _ in io_ranked]
             else:
                 unallowed_net_apps = sorted(set(unallowed_pid_map.values()))
+
+            # 브라우저(크롬·웨일·엣지 등) 업로드 시 실제 주소창 도메인이 '허용 웹(네트워크)'이면 자동 예외 처리
+            unallowed_net_apps, allowed_web_domain = self._filter_allowed_browser_uploads(unallowed_net_apps)
+
             now_ts = time.time()
             recent_file_alert = (now_ts - self.folder_monitor.last_alert_ts) <= 30.0
-            if recent_file_alert and unallowed_net_apps:
+            if not unallowed_net_apps and allowed_web_domain:
+                if (now_ts - self._last_upload_warn_ts) >= 30.0:
+                    self._last_upload_warn_ts = now_ts
+                    self.storage.add_event(
+                        category="exfiltration",
+                        severity="info",
+                        process_name="BrowserUpload",
+                        target=f"{up_stats.window_upload_mb} MB / 10s",
+                        detail=f"허용 웹({allowed_web_domain}) 업로드 감지: 최근 10초간 {up_stats.window_upload_mb} MB (알림 생략)",
+                        suppressed=True,
+                        matched_rule=f"web:{allowed_web_domain}",
+                    )
+            elif recent_file_alert and unallowed_net_apps:
                 suspects = ", ".join(unallowed_net_apps[:4])
                 detail = (
                     f"[파일 외부 유출 의심] 최근 민감 폴더 이상 활동 + 10초 업로드 "
@@ -537,6 +553,27 @@ class GuardEngine:
             self._lan_inbound = lan_snapshot
             self._upload_stats = upload_snapshot
             self._last_scan_ts = time.time()
+
+    def _filter_allowed_browser_uploads(self, suspects: list[str]) -> tuple[list[str], str]:
+        """브라우저 프로세스가 허용 웹(네트워크 허용) 도메인으로 업로드 중이면 경보 대상에서 제외한다."""
+        if not any(s.lower() in BROWSER_PROCESSES for s in suspects):
+            return suspects, ""
+        try:
+            dom, verified, _ = self.device_monitor.browser_resolver.get_active_context()
+        except Exception:
+            return suspects, ""
+        if not (verified and dom):
+            return suspects, ""
+        filtered: list[str] = []
+        matched_dom = ""
+        for app_name in suspects:
+            if app_name.lower() in BROWSER_PROCESSES:
+                m = self.rules.evaluate(category="network", process_name=app_name, domain=dom)
+                if m.allowed:
+                    matched_dom = dom
+                    continue
+            filtered.append(app_name)
+        return filtered, matched_dom
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():

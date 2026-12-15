@@ -437,6 +437,35 @@ Active Connections
             for fp in deployed:
                 self.assertFalse(Path(fp).exists())
 
+    def test_browser_upload_allowed_web_domain_exception(self) -> None:
+        from guard.engine import GuardEngine
+
+        engine = GuardEngine(self.storage)
+        self.storage.upsert_allowed_web(
+            domain="drive.google.com",
+            allow_mic=False,
+            allow_camera=False,
+            allow_network=True,
+            note="Work Drive",
+        )
+        # 1) 허용 업무 웹(drive.google.com)에 업로드 중이면 chrome.exe/whale.exe 제외
+        engine.device_monitor.browser_resolver.get_active_context = lambda: ("drive.google.com", True, "Google Drive")
+        rem, dom = engine._filter_allowed_browser_uploads(["chrome.exe", "whale.exe"])
+        self.assertEqual(rem, [])
+        self.assertEqual(dom, "drive.google.com")
+
+        # 2) 미허용 낯선 사이트(evil-drop.xyz)에 업로드 중이면 그대로 경보 대상 유지
+        engine.device_monitor.browser_resolver.get_active_context = lambda: ("evil-drop.xyz", True, "Upload")
+        rem2, dom2 = engine._filter_allowed_browser_uploads(["chrome.exe"])
+        self.assertEqual(rem2, ["chrome.exe"])
+        self.assertEqual(dom2, "")
+
+        # 3) URL 미검증(백그라운드/제목 스푸핑)은 자동 예외 절대 불가
+        engine.device_monitor.browser_resolver.get_active_context = lambda: ("drive.google.com", False, "Google Drive")
+        rem3, dom3 = engine._filter_allowed_browser_uploads(["chrome.exe"])
+        self.assertEqual(rem3, ["chrome.exe"])
+        self.assertEqual(dom3, "")
+
 
 if __name__ == "__main__":
     unittest.main()
