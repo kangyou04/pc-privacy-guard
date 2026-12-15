@@ -383,6 +383,56 @@
       white-space: nowrap;
       align-items: center;
     }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 120;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: 100%;
+      max-width: 560px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .modal-head h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    textarea {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-family: inherit;
+      resize: vertical;
+      min-height: 110px;
+    }
+    textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
   </style>
 </head>
 <body>
@@ -401,6 +451,7 @@
       </select>
       <button type="button" class="btn btn-sm" onclick="openDesktopWidget()" data-i18n="btn_widget">미니 위젯 열기</button>
       <button type="button" class="btn btn-sm" onclick="openTrayIcon()" data-i18n="btn_tray">하단 트레이 배치</button>
+      <button type="button" class="btn btn-sm" id="btn-open-feedback" onclick="openFeedbackModal()" data-i18n="btn_feedback">문의 · 개선 요청</button>
       <label class="toggle">
         <input type="checkbox" id="toggle-toast" checked />
         <span data-i18n="toast_label">Windows 알림 팝업</span>
@@ -751,6 +802,47 @@
     </section>
   </main>
 
+  <div class="modal-backdrop" id="feedback-modal" onclick="if(event.target===this) closeFeedbackModal()">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="feedback-modal-title">
+      <div class="modal-head">
+        <h3 id="feedback-modal-title" data-i18n="fb_title">개발자 문의 · 기능 요청 · 개선 사항</h3>
+        <button type="button" class="btn btn-sm" onclick="closeFeedbackModal()">✕</button>
+      </div>
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:8px 12px; margin-bottom:12px; font-size:12.5px;">
+        <span><span style="color:var(--muted);" data-i18n="fb_to">받는 사람:</span> <strong class="mono">kangyou04@naver.com</strong></span>
+        <button type="button" class="btn btn-sm" onclick="copyDeveloperEmail()" data-i18n="fb_copy_email">이메일 복사</button>
+      </div>
+      <div style="display:grid; gap:10px;">
+        <div class="field">
+          <label data-i18n="fb_cat">문의 유형</label>
+          <select id="fb-category">
+            <option value="bug" data-i18n="fb_opt_bug">버그 제보</option>
+            <option value="feature" data-i18n="fb_opt_feature">기능 요청</option>
+            <option value="improve" data-i18n="fb_opt_improve">개선 제안</option>
+            <option value="other" data-i18n="fb_opt_other">기타 문의</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-i18n="fb_subject">제목</label>
+          <input type="text" id="fb-subject" placeholder="" />
+        </div>
+        <div class="field">
+          <label data-i18n="fb_body">내용</label>
+          <textarea id="fb-body" placeholder=""></textarea>
+        </div>
+        <div style="font-size:11.5px; color:var(--muted); line-height:1.5;" data-i18n="fb_privacy_note">
+          🔒 개인 PC 정보는 자동 수집되지 않으며, 직접 작성하신 내용만 메일 작성창으로 전달됩니다.
+        </div>
+        <div class="form-actions" style="margin-top:4px;">
+          <button type="button" class="btn btn-primary" id="btn-fb-mailto" onclick="sendFeedback('mailto')" data-i18n="fb_send_mailto">기본 메일 앱으로 발송</button>
+          <button type="button" class="btn" id="btn-fb-naver" onclick="sendFeedback('naver')" data-i18n="fb_send_naver">네이버 메일 작성 (내용 복사)</button>
+          <button type="button" class="btn" id="btn-fb-gmail" onclick="sendFeedback('gmail')" data-i18n="fb_send_gmail">Gmail로 작성</button>
+          <button type="button" class="btn" id="btn-fb-github" onclick="sendFeedback('github')" data-i18n="fb_send_github">GitHub 이슈</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-bar" id="toast-bar"></div>
 
   <script>
@@ -830,6 +922,15 @@
         center_popup_label: '이상 감지 시 화면 정중앙 알림 팝업 자동 표시',
         msg_center_popup_on: '이상 감지 시 화면 정중앙에 알림 팝업이 자동으로 뜹니다.',
         msg_center_popup_off: '화면 정중앙 자동 팝업을 껐습니다. (위젯 깜빡임만 표시)',
+        btn_feedback: '문의 · 개선 요청',
+        fb_title: '개발자 문의 · 기능 요청 · 개선 사항',
+        fb_to: '받는 사람:', fb_copy_email: '이메일 복사',
+        fb_cat: '문의 유형', fb_opt_bug: '버그 제보', fb_opt_feature: '기능 요청', fb_opt_improve: '개선 제안', fb_opt_other: '기타 문의',
+        fb_subject: '제목', fb_body: '내용',
+        fb_privacy_note: '🔒 개인 PC 정보는 자동 수집되지 않으며, 직접 작성하신 내용만 메일 작성창으로 전달됩니다.',
+        fb_send_mailto: '기본 메일 앱으로 발송', fb_send_naver: '네이버 메일 작성 (내용 복사)', fb_send_gmail: 'Gmail로 작성', fb_send_github: 'GitHub 이슈',
+        fb_err_empty: '제목과 내용을 입력해 주세요.', fb_copied_email: '이메일 주소를 복사했습니다: kangyou04@naver.com',
+        fb_naver_copied: '문의 내용을 복사했습니다. 네이버 메일 받는 사람에 kangyou04@naver.com 을 넣고 붙여넣기(Ctrl+V) 해주세요.',
       },
       en: {
         btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
@@ -905,6 +1006,15 @@
         center_popup_label: 'Auto-open center-screen alert popup on detection',
         msg_center_popup_on: 'Center-screen alert popup will now open automatically on alerts.',
         msg_center_popup_off: 'Center-screen auto-popup disabled (widget blinking only).',
+        btn_feedback: 'Feedback / Contact',
+        fb_title: 'Contact Developer · Feature Requests · Bug Reports',
+        fb_to: 'To:', fb_copy_email: 'Copy Email',
+        fb_cat: 'Category', fb_opt_bug: 'Bug Report', fb_opt_feature: 'Feature Request', fb_opt_improve: 'Improvement Idea', fb_opt_other: 'Other Inquiry',
+        fb_subject: 'Subject', fb_body: 'Message',
+        fb_privacy_note: '🔒 No personal PC data is collected automatically. Only the text you type is passed to your mail composer.',
+        fb_send_mailto: 'Send via Mail App', fb_send_naver: 'Naver Mail (Copy Text)', fb_send_gmail: 'Open in Gmail', fb_send_github: 'GitHub Issue',
+        fb_err_empty: 'Please enter both a subject and message.', fb_copied_email: 'Copied email: kangyou04@naver.com',
+        fb_naver_copied: 'Message copied. Paste (Ctrl+V) in Naver Mail and send to kangyou04@naver.com.',
       },
       ja: {
         btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
@@ -980,6 +1090,15 @@
         center_popup_label: '異常検知時に画面中央へ通知ポップアップを自動表示',
         msg_center_popup_on: '異常検知時に画面中央へアラートポップアップを自動表示します。',
         msg_center_popup_off: '画面中央の自動ポップアップをオフにしました。',
+        btn_feedback: 'お問い合わせ・要望',
+        fb_title: '開発者へのお問い合わせ・機能要望・改善提案',
+        fb_to: '宛先:', fb_copy_email: 'アドレスをコピー',
+        fb_cat: '種別', fb_opt_bug: 'バグ報告', fb_opt_feature: '機能要望', fb_opt_improve: '改善提案', fb_opt_other: 'その他',
+        fb_subject: '件名', fb_body: '内容',
+        fb_privacy_note: '🔒 PCの個人情報は自動収集されません。入力した内容のみメール作成画面に渡されます。',
+        fb_send_mailto: 'メールアプリで送信', fb_send_naver: 'Naverメール (本文コピー)', fb_send_gmail: 'Gmailで作成', fb_send_github: 'GitHub Issue',
+        fb_err_empty: '件名と内容を入力してください。', fb_copied_email: 'メールアドレスをコピーしました: kangyou04@naver.com',
+        fb_naver_copied: '内容をコピーしました。Naverメールで kangyou04@naver.com 宛に貼り付けて送信してください。',
       },
       zh: {
         btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
@@ -1055,6 +1174,15 @@
         center_popup_label: '检测到异常时在屏幕正中央自动弹出告警窗口',
         msg_center_popup_on: '已开启：检测到异常时将在屏幕正中央自动弹出告警窗口。',
         msg_center_popup_off: '已关闭屏幕正中央自动弹窗（仅小组件闪烁提醒）。',
+        btn_feedback: '反馈与建议',
+        fb_title: '联系开发者 · 功能请求 · 改进建议',
+        fb_to: '收件人:', fb_copy_email: '复制邮箱',
+        fb_cat: '反馈类型', fb_opt_bug: '问题反馈', fb_opt_feature: '功能请求', fb_opt_improve: '改进建议', fb_opt_other: '其他咨询',
+        fb_subject: '标题', fb_body: '内容',
+        fb_privacy_note: '🔒 不会自动收集任何个人电脑信息，仅将您亲自填写的内容传递给邮件编辑器。',
+        fb_send_mailto: '使用邮件客户端发送', fb_send_naver: 'Naver 邮箱 (复制内容)', fb_send_gmail: '通过 Gmail 发送', fb_send_github: 'GitHub Issue',
+        fb_err_empty: '请填写标题和内容。', fb_copied_email: '已复制邮箱: kangyou04@naver.com',
+        fb_naver_copied: '已复制反馈内容，请在 Naver 邮箱收件人填写 kangyou04@naver.com 并粘贴发送。',
       },
       es: {
         btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
@@ -1130,6 +1258,15 @@
         center_popup_label: 'Abrir ventana de alerta en el centro de la pantalla al detectar',
         msg_center_popup_on: 'Activado: la alerta se abrirá automáticamente en el centro de la pantalla.',
         msg_center_popup_off: 'Ventana automática central desactivada (solo parpadeo del widget).',
+        btn_feedback: 'Contacto / Sugerencias',
+        fb_title: 'Contactar al Desarrollador · Sugerencias · Errores',
+        fb_to: 'Para:', fb_copy_email: 'Copiar correo',
+        fb_cat: 'Categoría', fb_opt_bug: 'Reporte de error', fb_opt_feature: 'Nueva función', fb_opt_improve: 'Mejora', fb_opt_other: 'Otra consulta',
+        fb_subject: 'Asunto', fb_body: 'Mensaje',
+        fb_privacy_note: '🔒 No se recopilan datos personales de tu PC automáticamente. Solo se envía lo que escribas.',
+        fb_send_mailto: 'Enviar con app de correo', fb_send_naver: 'Naver Mail (Copiar texto)', fb_send_gmail: 'Abrir en Gmail', fb_send_github: 'GitHub Issue',
+        fb_err_empty: 'Por favor, completa el asunto y el mensaje.', fb_copied_email: 'Correo copiado: kangyou04@naver.com',
+        fb_naver_copied: 'Texto copiado. Pégalo (Ctrl+V) en Naver Mail y envíalo a kangyou04@naver.com.',
       }
     };
     let currentLang = 'ko';
@@ -1501,6 +1638,69 @@
       const res = await apiFetch('/api/desktop/test-alert', { method: 'POST' }).then(r => r.json());
       showToast(t('msg_done'));
     }
+
+    const DEV_EMAIL = 'kangyou04@naver.com';
+    const DEV_REPO = 'https://github.com/kangyou04/pc-privacy-guard';
+
+    function openFeedbackModal() {
+      document.getElementById('feedback-modal').classList.add('open');
+      setTimeout(() => document.getElementById('fb-subject').focus(), 50);
+    }
+
+    function closeFeedbackModal() {
+      document.getElementById('feedback-modal').classList.remove('open');
+    }
+
+    async function copyDeveloperEmail() {
+      try {
+        await navigator.clipboard.writeText(DEV_EMAIL);
+      } catch (e) {}
+      showToast(t('fb_copied_email'));
+    }
+
+    function buildFeedbackPayload() {
+      const catSel = document.getElementById('fb-category');
+      const catLabel = catSel.options[catSel.selectedIndex]?.textContent || catSel.value;
+      const subject = document.getElementById('fb-subject').value.trim();
+      const body = document.getElementById('fb-body').value.trim();
+      if (!subject || !body) {
+        showToast(t('fb_err_empty'));
+        return null;
+      }
+      const fullSubject = `[PC Privacy Guard / ${catLabel}] ${subject}`;
+      const fullBody = `${body}\n\n---\nApp: PC Privacy Guard (Lang: ${currentLang})`;
+      return { fullSubject, fullBody };
+    }
+
+    async function sendFeedback(channel) {
+      const p = buildFeedbackPayload();
+      if (!p) return;
+      const { fullSubject, fullBody } = p;
+      if (channel === 'mailto') {
+        const href = `mailto:${DEV_EMAIL}?subject=${encodeURIComponent(fullSubject)}&body=${encodeURIComponent(fullBody)}`;
+        window.location.href = href;
+        showToast(t('msg_done'));
+      } else if (channel === 'gmail') {
+        const url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(DEV_EMAIL)}&su=${encodeURIComponent(fullSubject)}&body=${encodeURIComponent(fullBody)}`;
+        window.open(url, '_blank', 'noopener');
+        showToast(t('msg_done'));
+      } else if (channel === 'naver') {
+        const copyText = `To: ${DEV_EMAIL}\nSubject: ${fullSubject}\n\n${fullBody}`;
+        try {
+          await navigator.clipboard.writeText(copyText);
+        } catch (e) {}
+        window.open('https://mail.naver.com/v2/new', '_blank', 'noopener');
+        showToast(t('fb_naver_copied'));
+      } else if (channel === 'github') {
+        const url = `${DEV_REPO}/issues/new?title=${encodeURIComponent(fullSubject)}&body=${encodeURIComponent(fullBody)}`;
+        window.open(url, '_blank', 'noopener');
+        showToast(t('msg_done'));
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeFeedbackModal();
+    });
 
     document.getElementById('toggle-autostart').addEventListener('change', async (e) => {
       const enabled = e.target.checked;
