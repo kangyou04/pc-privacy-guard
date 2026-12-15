@@ -50,6 +50,7 @@
 - **Carpetas Sensibles y Correlación de Fuga**: `ReadDirectoryChangesW` monitorea archivos ZIP, claves (`.env`/`.pem`/`.key`) y cambios masivos, correlacionándolos con picos de subida externa.
 - **Red Externa TCP/UDP · Accesos Entrantes LAN · Programas de Inicio**: Detecta conexiones entrantes desde otros PCs de la oficina (RDP `3389`, SMB `445`, SSH `22`) con lista blanca de IPs LAN de confianza.
 - **5 Idiomas Integrados**: `한국어`, `English`, `日本語`, `中文`, `Español`.
+- **Ventana Independiente · Alerta Central · Contacto Integrado**: Se abre en una ventana dedicada sin pestañas del navegador, permite activar una alerta automática en el centro de la pantalla y enviar sugerencias al desarrollador (`kangyou04@naver.com`).
 
 ---
 

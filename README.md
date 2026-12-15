@@ -56,7 +56,9 @@
 2. **Floating Mini Widget & One-Click Force Kill**
    - Flashes **full-widget red** on security alerts.
    - Click **Inspect** on the widget to see what triggered the alert and immediately **Force Kill**, **Block Firewall**, or **Allow App** (for USB alerts: **Approve 10m with Admin PIN** or **Lock USB Now**).
-   - Clicking `×` minimizes safely to the taskbar system tray while keeping live protection active.
+   - Clicking `×` minimizes safely to the taskbar system tray while keeping live protection active (auto-reopens on alerts).
+   - **Standalone App Window & Optional Center-Screen Alert Popup:** Opens in a clean standalone desktop window (no browser tabs/address bar), with an optional setting to auto-open the alert popup in the **center of the screen** on detection.
+   - **In-App Feedback:** Send bug reports or feature requests directly from the top header (`kangyou04@naver.com` / GitHub Issues).
 3. **USB Removable Drive Control & Detailed Transfer Audit (CSV)**
    - Detects new USB drives and real-time file copies (`ReadDirectoryChangesW`).
    - **Admin PIN Temporary Approval** (10 / 30 / 60 min, PBKDF2-HMAC-SHA256 hashed + 5-fail lockout) with auto-relock and Windows `WriteProtect` integration when run as Administrator.
