@@ -88,6 +88,8 @@ class PrivacyGuardWidget:
         self._blink_phase = False
         self._current_alert_sig = ""
         self._acked_alert_sig = ""
+        self._alert_center_popup = False
+        self._auto_popped_sig = ""
         self._alert_target_proc = ""
         self._alert_target_path = ""
         self._alert_category = ""
@@ -328,7 +330,7 @@ class PrivacyGuardWidget:
         except Exception as exc:
             self.status_lbl.config(text=f"Error: {exc}")
 
-    def _open_alert_dialog(self) -> None:
+    def _open_alert_dialog(self, center: bool | None = None) -> None:
         if self._dialog is not None and self._dialog.winfo_exists():
             self._dialog.lift()
             return
@@ -349,7 +351,17 @@ class PrivacyGuardWidget:
 
         w, h = (440, 290) if self._alert_category == "usb" else (430, 240)
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        dlg.geometry(f"{w}x{h}+{max(20, sw - w - 24)}+{max(20, sh - h - 180)}")
+        use_center = self._alert_center_popup if center is None else center
+        if use_center:
+            px, py = max(20, (sw - w) // 2), max(20, (sh - h) // 2)
+        else:
+            px, py = max(20, sw - w - 24), max(20, sh - h - 180)
+        dlg.geometry(f"{w}x{h}+{px}+{py}")
+        dlg.lift()
+        try:
+            dlg.focus_force()
+        except Exception:
+            pass
 
         body = tk.Frame(dlg, bg="#0d1117", padx=16, pady=14)
         body.pack(fill="both", expand=True)
@@ -582,7 +594,9 @@ class PrivacyGuardWidget:
             with urlopen(f"{self.base_url}/api/status", timeout=1.8) as resp:
                 st = json.loads(resp.read().decode("utf-8"))
             self._conn_failures = 0
-            self._apply_language(st.get("settings", {}).get("language", "ko"))
+            settings_map = st.get("settings", {})
+            self._apply_language(settings_map.get("language", "ko"))
+            self._alert_center_popup = str(settings_map.get("alert_center_popup", "0")) == "1"
 
             mic_list = st.get("active_mic", [])
             cam_list = st.get("active_camera", [])
@@ -661,10 +675,14 @@ class PrivacyGuardWidget:
                             self.btn_kill.pack(side="right", padx=(0, 4))
                     elif self.btn_kill.winfo_ismapped():
                         self.btn_kill.pack_forget()
+                    if self._alert_center_popup and sig != self._auto_popped_sig:
+                        self._auto_popped_sig = sig
+                        self._open_alert_dialog(center=True)
             else:
                 self._alert_active = False
                 self._current_alert_sig = ""
                 self._acked_alert_sig = ""
+                self._auto_popped_sig = ""
                 self._alert_target_proc = ""
                 if self.btn_ack.winfo_ismapped():
                     self.btn_ack.pack_forget()

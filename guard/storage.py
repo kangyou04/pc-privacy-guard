@@ -131,6 +131,7 @@ class GuardStorage:
                 "usb_admin_pin_hash": "",
                 "usb_approved_until": "0",
                 "usb_approved_reason": "",
+                "alert_center_popup": "0",
             }
             for k, v in defaults.items():
                 conn.execute(
@@ -174,6 +175,7 @@ class GuardStorage:
             "usb_admin_pin_hash",
             "usb_approved_until",
             "usb_approved_reason",
+            "alert_center_popup",
         }
         with self._lock, self._connect() as conn:
             for k, v in updates.items():

@@ -580,6 +580,10 @@
             <input type="checkbox" id="toggle-autostart" />
             <span data-i18n="autostart_label">Windows 부팅 시 자동 실행 (트레이 + 미니 위젯)</span>
           </label>
+          <label class="toggle" style="margin-left:6px;">
+            <input type="checkbox" id="toggle-center-popup" />
+            <span data-i18n="center_popup_label">이상 감지 시 화면 정중앙 알림 팝업 자동 표시</span>
+          </label>
         </div>
         <div id="autostart-status-text" style="font-size:12px; color:var(--muted);">
           자동 실행 상태 확인 중...
@@ -823,6 +827,9 @@
         th_drive: 'USB 드라이브', th_filename: '파일명 / 경로', th_size: '용량', th_approval: '승인 / 사유',
         empty_usb_log: '기록된 USB 파일 복사 내역이 없습니다.',
         btn_change_pin: 'PIN 변경', lbl_old_pin: '기존 관리자 PIN', lbl_new_pin_change: '새 관리자 PIN (4~32자)', btn_apply_pin: 'PIN 변경 저장',
+        center_popup_label: '이상 감지 시 화면 정중앙 알림 팝업 자동 표시',
+        msg_center_popup_on: '이상 감지 시 화면 정중앙에 알림 팝업이 자동으로 뜹니다.',
+        msg_center_popup_off: '화면 정중앙 자동 팝업을 껐습니다. (위젯 깜빡임만 표시)',
       },
       en: {
         btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
@@ -895,6 +902,9 @@
         th_drive: 'USB Drive', th_filename: 'File / Path', th_size: 'Size', th_approval: 'Approval / Reason',
         empty_usb_log: 'No USB file transfers recorded yet.',
         btn_change_pin: 'Change PIN', lbl_old_pin: 'Current Admin PIN', lbl_new_pin_change: 'New Admin PIN (4–32 chars)', btn_apply_pin: 'Update PIN',
+        center_popup_label: 'Auto-open center-screen alert popup on detection',
+        msg_center_popup_on: 'Center-screen alert popup will now open automatically on alerts.',
+        msg_center_popup_off: 'Center-screen auto-popup disabled (widget blinking only).',
       },
       ja: {
         btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
@@ -967,6 +977,9 @@
         th_drive: 'USBドライブ', th_filename: 'ファイル名 / パス', th_size: '容量', th_approval: '承認 / 理由',
         empty_usb_log: '記録されたUSBファイルコピー履歴はありません。',
         btn_change_pin: 'PIN変更', lbl_old_pin: '現在の管理者PIN', lbl_new_pin_change: '新しい管理者PIN (4〜32文字)', btn_apply_pin: 'PINを変更',
+        center_popup_label: '異常検知時に画面中央へ通知ポップアップを自動表示',
+        msg_center_popup_on: '異常検知時に画面中央へアラートポップアップを自動表示します。',
+        msg_center_popup_off: '画面中央の自動ポップアップをオフにしました。',
       },
       zh: {
         btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
@@ -1039,6 +1052,9 @@
         th_drive: 'USB 磁盘', th_filename: '文件名 / 路径', th_size: '大小', th_approval: '审批 / 事由',
         empty_usb_log: '暂无 USB 文件拷贝记录。',
         btn_change_pin: '修改 PIN', lbl_old_pin: '当前管理员 PIN', lbl_new_pin_change: '新管理员 PIN (4~32位)', btn_apply_pin: '保存新 PIN',
+        center_popup_label: '检测到异常时在屏幕正中央自动弹出告警窗口',
+        msg_center_popup_on: '已开启：检测到异常时将在屏幕正中央自动弹出告警窗口。',
+        msg_center_popup_off: '已关闭屏幕正中央自动弹窗（仅小组件闪烁提醒）。',
       },
       es: {
         btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
@@ -1111,6 +1127,9 @@
         th_drive: 'Unidad USB', th_filename: 'Archivo / Ruta', th_size: 'Tamaño', th_approval: 'Aprobación / Motivo',
         empty_usb_log: 'No hay transferencias USB registradas.',
         btn_change_pin: 'Cambiar PIN', lbl_old_pin: 'PIN actual', lbl_new_pin_change: 'Nuevo PIN (4–32 caracteres)', btn_apply_pin: 'Actualizar PIN',
+        center_popup_label: 'Abrir ventana de alerta en el centro de la pantalla al detectar',
+        msg_center_popup_on: 'Activado: la alerta se abrirá automáticamente en el centro de la pantalla.',
+        msg_center_popup_off: 'Ventana automática central desactivada (solo parpadeo del widget).',
       }
     };
     let currentLang = 'ko';
@@ -1494,6 +1513,16 @@
       refreshDesktop();
     });
 
+    document.getElementById('toggle-center-popup').addEventListener('change', async (e) => {
+      const enabled = e.target.checked;
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ alert_center_popup: enabled ? '1' : '0' })
+      });
+      showToast(enabled ? t('msg_center_popup_on') : t('msg_center_popup_off'));
+    });
+
     async function refreshDesktop() {
       try {
         const data = await fetch('/api/desktop').then(r => r.json());
@@ -1575,6 +1604,8 @@
       }
       document.getElementById('last-scan').textContent = (I18N[currentLang]?.last_scan || '최근 스캔: ') + fmtTime(st.last_scan_ts);
       document.getElementById('toggle-toast').checked = (st.settings?.toast_enabled ?? '1') === '1';
+      const cpEl = document.getElementById('toggle-center-popup');
+      if (cpEl) cpEl.checked = (st.settings?.alert_center_popup ?? '0') === '1';
       if (document.activeElement !== document.getElementById('upload-threshold')) {
         document.getElementById('upload-threshold').value = st.settings?.upload_alert_mb ?? '5';
       }
