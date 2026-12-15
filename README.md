@@ -63,7 +63,8 @@
    - Detects new USB drives and real-time file copies (`ReadDirectoryChangesW`).
    - **Admin PIN Temporary Approval** (10 / 30 / 60 min, PBKDF2-HMAC-SHA256 hashed + 5-fail lockout) with auto-relock and Windows `WriteProtect` integration when run as Administrator.
    - Logs every copied file (**timestamp, drive, file name/path, file size, approval status & reason**) with one-click **CSV export**.
-4. **Sensitive Folder & Upload Spike Exfiltration Correlation**
+4. **Always-On Hidden Canary Decoy Files & Sensitive Folder Exfiltration Correlation**
+   - Automatically places **invisible hidden decoy files** (`.pg_canary_aws_keys.env`, `.pg_canary_wallet_seed.txt`) inside Desktop and Documents. Normal users never see or touch them (0% false positives), while ransomware, stealers, or malicious AI worms that modify, encrypt, delete, or rename them trigger an **instant top-priority alert**. *(Toggle off anytime in the dashboard to auto-delete.)*
    - Real-time monitoring (`ReadDirectoryChangesW`) of Desktop, Documents, `.ssh`, or custom folders for archive creation (`.zip`/`.7z`/`.rar`), credential/key changes (`.env`/`.pem`/`.key`), and mass edits.
    - Combines folder anomalies with outbound upload spikes and `GetProcessIoCounters` per-process I/O attribution.
 5. **External TCP/UDP · Office LAN Inbound · Startup Tampering**

@@ -9,8 +9,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Pr
 echo [2/3] Removing Windows startup registry entry (if registered)...
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "PCPrivacyGuard" /f >nul 2>&1
 
-echo [3/3] Removing Desktop shortcut...
+echo [3/4] Removing Desktop shortcut...
 del /f /q "%USERPROFILE%\Desktop\PC Privacy Guard.lnk" >nul 2>&1
+
+echo [4/4] Removing hidden Canary Decoy files (if present)...
+attrib -h "%USERPROFILE%\Desktop\.pg_canary_aws_keys.env" >nul 2>&1 & del /f /q "%USERPROFILE%\Desktop\.pg_canary_aws_keys.env" >nul 2>&1
+attrib -h "%USERPROFILE%\Desktop\.pg_canary_wallet_seed.txt" >nul 2>&1 & del /f /q "%USERPROFILE%\Desktop\.pg_canary_wallet_seed.txt" >nul 2>&1
+attrib -h "%USERPROFILE%\Documents\.pg_canary_aws_keys.env" >nul 2>&1 & del /f /q "%USERPROFILE%\Documents\.pg_canary_aws_keys.env" >nul 2>&1
+attrib -h "%USERPROFILE%\Documents\.pg_canary_wallet_seed.txt" >nul 2>&1 & del /f /q "%USERPROFILE%\Documents\.pg_canary_wallet_seed.txt" >nul 2>&1
 
 echo.
 echo Cleanup complete. You may now safely delete this folder.

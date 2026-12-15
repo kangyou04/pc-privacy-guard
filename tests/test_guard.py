@@ -413,6 +413,30 @@ Active Connections
         self.assertEqual(rows[0]["size_bytes"], 2_048_576)
         self.assertEqual(rows[0]["approved"], 1)
 
+    def test_canary_decoy_deploy_trigger_and_remove(self) -> None:
+        from guard.security_monitors import CANARY_DECOY_SPECS, CanaryDecoyManager
+
+        mgr = CanaryDecoyManager()
+        with tempfile.TemporaryDirectory() as td:
+            deployed = mgr.deploy([td])
+            self.assertEqual(len(deployed), len(CANARY_DECOY_SPECS))
+            for fp in deployed:
+                self.assertTrue(Path(fp).is_file())
+                self.assertTrue(CanaryDecoyManager.is_canary_path(fp))
+
+            # 실시간 이벤트 핸들러에 미끼 파일 변조 전달 시 즉시 alert 발생 검증
+            fm = SensitiveFolderMonitor(use_realtime_events=False)
+            fm._on_win_events(td, [(3, deployed[0])])
+            with fm._lock:
+                pending = list(fm._pending)
+            self.assertTrue(any(a.kind == "canary_triggered" and a.severity == "alert" for a in pending))
+
+            # 비활성화 시 깔끔하게 삭제 검증
+            removed = mgr.remove_all([td])
+            self.assertEqual(removed, len(CANARY_DECOY_SPECS))
+            for fp in deployed:
+                self.assertFalse(Path(fp).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

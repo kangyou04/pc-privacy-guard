@@ -308,10 +308,24 @@ class SensitiveFolderMonitor:
             if any(x in low for x in ("\\node_modules\\", "\\.git\\", "\\__pycache__\\")):
                 continue
             dq.append(now)
+            fname = Path(full_path).name.lower()
+            # 카나리 미끼 파일 변조·삭제·이름변경은 오탐 0% 최고 등급 즉시 경보
+            if CanaryDecoyManager.is_canary_path(full_path):
+                action_map = {1: "생성", 2: "삭제", 3: "수정/암호화", 4: "이름변경", 5: "이름변경"}
+                act_txt = action_map.get(action, "접근")
+                alerts.append(
+                    FolderAlert(
+                        kind="canary_triggered",
+                        folder=folder,
+                        file_path=full_path,
+                        detail=f"[카나리 미끼 함정 발동] 숨김 미끼 파일 {act_txt} 감지: {Path(full_path).name}",
+                        severity="alert",
+                    )
+                )
+                continue
             # action: 1=ADDED, 2=REMOVED, 3=MODIFIED, 4=RENAMED_OLD, 5=RENAMED_NEW
             if action in (1, 3, 5):
                 ext = Path(full_path).suffix.lower()
-                fname = Path(full_path).name.lower()
                 if ext in ARCHIVE_EXTS:
                     size_mb = 0.0
                     try:
@@ -662,3 +676,83 @@ class UsbStorageMonitor:
 
         snapshot = [{"drive": d.drive, "label": d.label} for d in drives]
         return snapshot, alerts
+
+
+CANARY_DECOY_SPECS: dict[str, str] = {
+    ".pg_canary_aws_keys.env": (
+        "# PC Privacy Guard — Hidden Canary Decoy File (Not Real Credentials)\n"
+        "AWS_ACCESS_KEY_ID=AKIA_CANARY_DECOY_DO_NOT_USE_0001\n"
+        "AWS_SECRET_ACCESS_KEY=CANARY_DECOY_TRAP_PC_PRIVACY_GUARD_0001\n"
+    ),
+    ".pg_canary_wallet_seed.txt": (
+        "# PC Privacy Guard — Hidden Canary Decoy File (Not A Real Wallet)\n"
+        "canary decoy trap file for ransomware and stealer detection\n"
+    ),
+}
+
+_FILE_ATTRIBUTE_HIDDEN = 0x02
+_FILE_ATTRIBUTE_NORMAL = 0x80
+
+
+class CanaryDecoyManager:
+    """사용자 눈에 보이지 않는 숨김 카나리 미끼 파일을 민감 폴더에 배치·관리한다."""
+
+    @staticmethod
+    def is_canary_path(path: str) -> bool:
+        return Path(path).name.lower() in CANARY_DECOY_SPECS
+
+    @staticmethod
+    def _set_hidden(file_path: Path, hidden: bool) -> None:
+        if os.name != "nt":
+            return
+        try:
+            attr = _FILE_ATTRIBUTE_HIDDEN if hidden else _FILE_ATTRIBUTE_NORMAL
+            ctypes.windll.kernel32.SetFileAttributesW(str(file_path), attr)
+        except Exception:
+            pass
+
+    def deploy(self, folders: list[str]) -> list[str]:
+        deployed: list[str] = []
+        for folder in folders[:3]:
+            d = Path(folder)
+            if not d.is_dir():
+                continue
+            for fname, content in CANARY_DECOY_SPECS.items():
+                fp = d / fname
+                try:
+                    if not fp.exists():
+                        fp.write_text(content, encoding="utf-8")
+                    self._set_hidden(fp, True)
+                    deployed.append(str(fp))
+                except OSError:
+                    pass
+        return deployed
+
+    def remove_all(self, folders: list[str]) -> int:
+        removed = 0
+        for folder in folders:
+            d = Path(folder)
+            if not d.is_dir():
+                continue
+            for fname in CANARY_DECOY_SPECS:
+                fp = d / fname
+                if fp.exists():
+                    try:
+                        self._set_hidden(fp, False)
+                        fp.unlink(missing_ok=True)
+                        removed += 1
+                    except OSError:
+                        pass
+        return removed
+
+    def get_status(self, folders: list[str], enabled: bool) -> dict[str, Any]:
+        files: list[dict[str, Any]] = []
+        for folder in folders[:3]:
+            d = Path(folder)
+            if not d.is_dir():
+                continue
+            for fname in CANARY_DECOY_SPECS:
+                fp = d / fname
+                if fp.exists():
+                    files.append({"path": str(fp), "name": fname, "exists": True})
+        return {"enabled": enabled, "count": len(files), "files": files}

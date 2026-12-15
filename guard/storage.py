@@ -132,6 +132,7 @@ class GuardStorage:
                 "usb_approved_until": "0",
                 "usb_approved_reason": "",
                 "alert_center_popup": "0",
+                "canary_enabled": "1",
             }
             for k, v in defaults.items():
                 conn.execute(
@@ -176,6 +177,7 @@ class GuardStorage:
             "usb_approved_until",
             "usb_approved_reason",
             "alert_center_popup",
+            "canary_enabled",
         }
         with self._lock, self._connect() as conn:
             for k, v in updates.items():

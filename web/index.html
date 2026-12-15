@@ -662,6 +662,20 @@
       </div>
 
       <div class="card">
+        <h2><span data-i18n="card_canary">상시 숨김 카나리 미끼 파일 (랜섬웨어 · 스틸러 · 악성 AI 웜 함정)</span> <span id="canary-badge" class="badge badge-ok">...</span></h2>
+        <div style="font-size:12.5px; color:var(--muted); line-height:1.55; margin-bottom:10px;" data-i18n="canary_desc">
+          바탕화면·문서 폴더에 사용자 눈에 보이지 않는 숨김 미끼 파일(.pg_canary_aws_keys.env 등)을 상시 배치합니다. 정상 사용자는 건드리지 않으므로 오탐 0%이며, 랜섬웨어·스틸러·악성 AI 웜이 이 파일을 수정·암호화·삭제·이름변경하는 순간 즉시 최고 등급 경보를 발동합니다.
+        </div>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:10px;">
+          <label class="toggle">
+            <input type="checkbox" id="toggle-canary" checked />
+            <span data-i18n="canary_toggle_label">상시 숨김 카나리 미끼 파일 활성화 (끄면 미끼 파일 즉시 자동 삭제)</span>
+          </label>
+        </div>
+        <div id="canary-files-list" class="mono" style="font-size:12px; color:var(--muted);"></div>
+      </div>
+
+      <div class="card">
         <h2><span data-i18n="card_sysmon">Microsoft Sysmon 커널급 정밀 감시 연동</span> <span id="sysmon-badge" class="badge badge-muted">...</span></h2>
         <div id="sysmon-guide" style="font-size:12px; color:var(--muted); line-height:1.6;"></div>
       </div>
@@ -793,6 +807,7 @@
           <span style="display:flex; gap:8px; align-items:center;">
             <select id="filter-cat" style="width:auto">
               <option value="all" data-i18n="opt_all">전체 카테고리</option>
+              <option value="canary" data-i18n="opt_canary">카나리 미끼 함정</option>
               <option value="exfiltration" data-i18n="opt_exfil">파일 유출 의심</option>
               <option value="usb" data-i18n="opt_usb">USB 반출/연결</option>
               <option value="lan_inbound" data-i18n="opt_lan">사내망(LAN) 접속</option>
@@ -957,6 +972,12 @@
         fb_err_empty: '제목과 내용을 입력해 주세요.', fb_copied_email: '이메일 주소를 복사했습니다: kangyou04@naver.com',
         fb_naver_copied: '문의 내용을 복사했습니다. 네이버 메일 받는 사람에 kangyou04@naver.com 을 넣고 붙여넣기(Ctrl+V) 해주세요.',
         footer_free_notice: '🛡️ PC Privacy Guard는 100% 무료 프로그램입니다 (개인·소상공인·기업 내부 무료). 돈을 내고 구매하셨다면 무단 재판매이므로 환불을 요청하세요.',
+        card_canary: '상시 숨김 카나리 미끼 파일 (랜섬웨어 · 스틸러 · 악성 AI 웜 함정)',
+        canary_desc: '바탕화면·문서 폴더에 사용자 눈에 보이지 않는 숨김 미끼 파일(.pg_canary_aws_keys.env 등)을 상시 배치합니다. 정상 사용자는 건드리지 않으므로 오탐 0%이며, 랜섬웨어·스틸러·악성 AI 웜이 이 파일을 수정·암호화·삭제·이름변경하는 순간 즉시 최고 등급 경보를 발동합니다.',
+        canary_toggle_label: '상시 숨김 카나리 미끼 파일 활성화 (끄면 미끼 파일 즉시 자동 삭제)',
+        canary_on: '함정 활성', canary_off: '꺼짐', canary_empty: '배치된 미끼 파일 없음',
+        msg_canary_on: '숨김 카나리 미끼 파일을 배치했습니다.', msg_canary_off: '카나리 미끼 파일을 모두 삭제하고 비활성화했습니다.',
+        opt_canary: '카나리 미끼 함정',
       },
       en: {
         btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
@@ -1042,6 +1063,12 @@
         fb_err_empty: 'Please enter both a subject and message.', fb_copied_email: 'Copied email: kangyou04@naver.com',
         fb_naver_copied: 'Message copied. Paste (Ctrl+V) in Naver Mail and send to kangyou04@naver.com.',
         footer_free_notice: '🛡️ PC Privacy Guard is 100% FREE (personal & internal business use). If you paid for this software, it is an unauthorized resale — request a refund.',
+        card_canary: 'Always-On Hidden Canary Decoy Files (Ransomware · Stealer · AI Worm Trap)',
+        canary_desc: 'Places invisible hidden decoy files (.pg_canary_aws_keys.env, etc.) inside Desktop and Documents. Normal users never see or touch them (0% false positives), while ransomware, stealers, or malicious AI worms that modify, encrypt, delete, or rename them trigger an immediate top-priority alert.',
+        canary_toggle_label: 'Enable Hidden Canary Decoy Files (turning off deletes decoys immediately)',
+        canary_on: 'Trap Active', canary_off: 'Disabled', canary_empty: 'No decoy files deployed',
+        msg_canary_on: 'Hidden Canary Decoy files deployed.', msg_canary_off: 'All Canary Decoy files removed and disabled.',
+        opt_canary: 'Canary Trap',
       },
       ja: {
         btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
@@ -1127,6 +1154,12 @@
         fb_err_empty: '件名と内容を入力してください。', fb_copied_email: 'メールアドレスをコピーしました: kangyou04@naver.com',
         fb_naver_copied: '内容をコピーしました。Naverメールで kangyou04@naver.com 宛に貼り付けて送信してください。',
         footer_free_notice: '🛡️ PC Privacy Guard は 100% 無料ソフトです（個人・社内利用無料）。有料で購入された場合は無断再販売ですので返金をご請求ください。',
+        card_canary: '常時隠しカナリアおとりファイル（ランサムウェア・スティーラー・悪性AIワーム対策）',
+        canary_desc: 'デスクトップやドキュメント内にユーザーには見えない隠しおとりファイル（.pg_canary_aws_keys.env 等）を常時配置します。通常操作で触れないため誤検知0%で、ランサムウェアやスティーラーが変更・暗号化・削除・リネームした瞬間に最高レベルのアラートを発報します。',
+        canary_toggle_label: '隠しカナリアおとりファイルを有効化（オフにすると即自動削除）',
+        canary_on: 'トラップ稼働中', canary_off: 'オフ', canary_empty: '配置されたおとりファイルはありません',
+        msg_canary_on: '隠しカナリアおとりファイルを配置しました。', msg_canary_off: 'おとりファイルをすべて削除し無効化しました。',
+        opt_canary: 'カナリア罠',
       },
       zh: {
         btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
@@ -1212,6 +1245,12 @@
         fb_err_empty: '请填写标题和内容。', fb_copied_email: '已复制邮箱: kangyou04@naver.com',
         fb_naver_copied: '已复制反馈内容，请在 Naver 邮箱收件人填写 kangyou04@naver.com 并粘贴发送。',
         footer_free_notice: '🛡️ PC Privacy Guard 为 100% 免费软件（个人与企业内部免费使用）。如您为本软件付过费，属于未经授权的倒卖，请立即申请退款。',
+        card_canary: '常驻隐藏金丝雀诱饵文件（勒索软件 · 窃密木马 · 恶意 AI 蠕虫陷阱）',
+        canary_desc: '在桌面和文档目录常驻用户不可见的隐藏诱饵文件（如 .pg_canary_aws_keys.env）。正常使用不会误触（零误报），一旦勒索软件、窃密木马或恶意 AI 蠕虫对其进行修改、加密、删除或重命名，立即触发最高级别告警。',
+        canary_toggle_label: '启用常驻隐藏金丝雀诱饵文件（关闭后立即自动清理诱饵文件）',
+        canary_on: '陷阱已启用', canary_off: '已关闭', canary_empty: '当前未部署诱饵文件',
+        msg_canary_on: '已部署隐藏金丝雀诱饵文件。', msg_canary_off: '已清理并关闭金丝雀诱饵文件。',
+        opt_canary: '金丝雀陷阱',
       },
       es: {
         btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
@@ -1297,6 +1336,12 @@
         fb_err_empty: 'Por favor, completa el asunto y el mensaje.', fb_copied_email: 'Correo copiado: kangyou04@naver.com',
         fb_naver_copied: 'Texto copiado. Pégalo (Ctrl+V) en Naver Mail y envíalo a kangyou04@naver.com.',
         footer_free_notice: '🛡️ PC Privacy Guard es 100% GRATUITO (uso personal e interno). Si pagaste por este software, es una reventa no autorizada: solicita un reembolso.',
+        card_canary: 'Archivos Canario Ocultos Permanentes (Trampa contra Ransomware y Gusanos IA)',
+        canary_desc: 'Coloca archivos señuelo ocultos (.pg_canary_aws_keys.env, etc.) en Escritorio y Documentos. No molestan ni generan falsos positivos, pero si ransomware, stealers o gusanos IA los modifican, cifran, borran o renombran, salta una alerta crítica inmediata.',
+        canary_toggle_label: 'Activar archivos Canario ocultos (al desactivar se eliminan al instante)',
+        canary_on: 'Trampa Activa', canary_off: 'Desactivado', canary_empty: 'No hay archivos señuelo desplegados',
+        msg_canary_on: 'Archivos Canario ocultos desplegados.', msg_canary_off: 'Archivos Canario eliminados y desactivados.',
+        opt_canary: 'Trampa Canario',
       }
     };
     let currentLang = 'ko';
@@ -1753,6 +1798,17 @@
       showToast(enabled ? t('msg_center_popup_on') : t('msg_center_popup_off'));
     });
 
+    document.getElementById('toggle-canary').addEventListener('change', async (e) => {
+      const enabled = e.target.checked;
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ canary_enabled: enabled ? '1' : '0' })
+      });
+      showToast(enabled ? t('msg_canary_on') : t('msg_canary_off'));
+      refreshSecurity();
+    });
+
     async function refreshDesktop() {
       try {
         const data = await fetch('/api/desktop').then(r => r.json());
@@ -1811,6 +1867,20 @@
             <td class="mono" style="word-break:break-all;">${esc(s.command)}</td>
           </tr>`).join('')}
         </tbody></table>` : `<div class="empty">${t('empty_startup')}</div>`;
+
+      const canary = data.canary || {};
+      const cBadge = document.getElementById('canary-badge');
+      const cToggle = document.getElementById('toggle-canary');
+      const cList = document.getElementById('canary-files-list');
+      if (cBadge && cToggle && cList) {
+        cToggle.checked = Boolean(canary.enabled);
+        cBadge.className = canary.enabled ? 'badge badge-ok' : 'badge badge-muted';
+        cBadge.textContent = canary.enabled ? `${t('canary_on')} (${canary.count || 0})` : t('canary_off');
+        const files = canary.files || [];
+        cList.innerHTML = files.length
+          ? files.map(f => `<div>• ${esc(f.path)}</div>`).join('')
+          : esc(t('canary_empty'));
+      }
 
       const sysmon = data.sysmon || {};
       const badge = document.getElementById('sysmon-badge');
@@ -2000,6 +2070,16 @@
       if (currentLang === 'ko') return raw;
       const proc = e.process_name || '';
       const target = e.target || '';
+      if (e.category === 'canary') {
+        const fname = (e.process_path || raw).split(/[\\/]/).pop() || raw;
+        const tpl = {
+          en: `[Canary Decoy Trap Triggered] Hidden decoy tampered/deleted: ${fname}`,
+          ja: `[カナリアおとり罠発動] 隠しおとりファイルへの変更/削除を検知: ${fname}`,
+          zh: `[金丝雀诱饵陷阱触发] 检测到隐藏诱饵文件被篡改/删除: ${fname}`,
+          es: `[Trampa Canario Activada] Archivo señuelo oculto alterado/eliminado: ${fname}`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
       if (e.category === 'exfiltration') {
         const mbMatch = raw.match(/([0-9.]+)\s*MB/i);
         const mb = mbMatch ? mbMatch[1] : target;

@@ -16,6 +16,7 @@ from .monitors import (
 )
 from .rules import RuleEngine
 from .security_monitors import (
+    CanaryDecoyManager,
     ProcessIoTracker,
     SensitiveFolderMonitor,
     StartupPersistenceMonitor,
@@ -40,6 +41,7 @@ class GuardEngine:
         self.startup_monitor = StartupPersistenceMonitor()
         self.usb_monitor = UsbStorageMonitor(use_realtime_events=True)
         self.sysmon_monitor = SysmonMonitor()
+        self.canary_manager = CanaryDecoyManager()
         self.notifier = AlertNotifier(cooldown_sec=25.0)
 
         self._stop_event = threading.Event()
@@ -65,6 +67,7 @@ class GuardEngine:
         self._test_alert_until: float = 0.0
         self._last_upload_warn_ts: float = 0.0
         self._last_widget_pop_ts: float = 0.0
+        self._canary_suppress_until: float = 0.0
         self.base_dir: Path = self.storage.db_path.resolve().parent.parent
         self.server_url: str = "http://127.0.0.1:8765"
 
@@ -84,9 +87,29 @@ class GuardEngine:
         except Exception:
             pass
 
+    def sync_canary_decoys(self) -> dict[str, Any]:
+        """설정에 따라 숨김 카나리 미끼 파일을 자동 배치하거나 깔끔히 제거한다."""
+        enabled = self.storage.get_settings().get("canary_enabled", "1") == "1"
+        folders = [f["path"] for f in self.storage.list_watched_folders()]
+        self._canary_suppress_until = time.time() + 2.5
+        if enabled:
+            self.canary_manager.deploy(folders)
+        else:
+            self.canary_manager.remove_all(folders)
+        return self.canary_manager.get_status(folders, enabled)
+
+    def get_canary_status(self) -> dict[str, Any]:
+        enabled = self.storage.get_settings().get("canary_enabled", "1") == "1"
+        folders = [f["path"] for f in self.storage.list_watched_folders()]
+        return self.canary_manager.get_status(folders, enabled)
+
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        try:
+            self.sync_canary_decoys()
+        except Exception:
+            pass
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._run_loop, name="GuardEngineLoop", daemon=True
@@ -119,7 +142,7 @@ class GuardEngine:
             for e in recent_events
             if (now - float(e.get("ts") or 0)) <= 60.0
             and e["severity"] == "alert"
-            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound")
+            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary")
         ][:5]
 
         with self._state_lock:
@@ -270,6 +293,25 @@ class GuardEngine:
         if settings.get("monitor_files", "1") == "1":
             folder_paths = [f["path"] for f in self.storage.list_watched_folders()]
             for fa in self.folder_monitor.scan_folders(folder_paths):
+                if fa.kind == "canary_triggered":
+                    if time.time() < self._canary_suppress_until:
+                        continue
+                    self.storage.add_event(
+                        category="canary",
+                        severity="alert",
+                        process_name="CanaryTrap",
+                        process_path=fa.file_path,
+                        target=fa.folder,
+                        detail=fa.detail,
+                    )
+                    if toast_on:
+                        self.notifier.notify(
+                            f"canary:{fa.file_path}",
+                            "[긴급] 카나리 미끼 함정 발동!",
+                            fa.detail,
+                        )
+                    self._wake_widget_on_alert()
+                    continue
                 self.storage.add_event(
                     category="file",
                     severity=fa.severity,

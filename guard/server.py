@@ -192,6 +192,7 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
                     "startup_items": self.server.engine.startup_monitor.list_current_items(),
                     "sysmon": self.server.engine.sysmon_monitor.get_status(),
                     "sysmon_config_path": str(base_dir / "sysmon-privacy-config.xml"),
+                    "canary": self.server.engine.get_canary_status(),
                 }
             )
             return
@@ -432,6 +433,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/settings":
             updated = self.server.storage.update_settings(data)
+            if "canary_enabled" in data:
+                self.server.engine.sync_canary_decoys()
             self._send_json({"ok": True, "settings": updated})
             return
 
