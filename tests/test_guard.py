@@ -466,6 +466,29 @@ Active Connections
         self.assertEqual(rem3, ["chrome.exe"])
         self.assertEqual(dom3, "")
 
+    def test_exposed_dev_ai_port_detection(self) -> None:
+        from guard.monitors import parse_exposed_listening_ports
+
+        sample = "\n".join(
+            [
+                "  TCP    0.0.0.0:5173           0.0.0.0:0              LISTENING       1111",
+                "  TCP    [::]:30000             [::]:0                 LISTENING       2222",
+                "  TCP    127.0.0.1:5173         0.0.0.0:0              LISTENING       3333",
+                "  TCP    [::1]:11434            [::]:0                 LISTENING       4444",
+                "  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       5555",
+            ]
+        )
+        pmap = {1111: "node.exe", 2222: "python.exe", 3333: "node.exe", 4444: "ollama.exe", 5555: "svchost.exe"}
+        found = parse_exposed_listening_ports(sample, proc_map=pmap)
+        ports = {(c.remote_ip, c.remote_port, c.remote_host, c.process_name) for c in found}
+        self.assertEqual(
+            ports,
+            {
+                ("0.0.0.0", 5173, "Vite Dev", "node.exe"),
+                ("[::]", 30000, "SGLang AI", "python.exe"),
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

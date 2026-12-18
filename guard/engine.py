@@ -55,6 +55,8 @@ class GuardEngine:
         self._usb_drives: list[dict[str, str]] = []
         self._lan_inbound: list[dict[str, Any]] = []
         self._prev_lan_keys: set[str] = set()
+        self._exposed_ports: list[dict[str, Any]] = []
+        self._prev_exposed_keys: set[str] = set()
         self._was_usb_approved: bool = False
         self._upload_stats: dict[str, Any] = {
             "upload_kbps": 0.0,
@@ -142,7 +144,7 @@ class GuardEngine:
             for e in recent_events
             if (now - float(e.get("ts") or 0)) <= 60.0
             and e["severity"] == "alert"
-            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary")
+            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary", "exposed_port")
         ][:5]
 
         with self._state_lock:
@@ -157,6 +159,7 @@ class GuardEngine:
                     "os_write_protect": get_usb_write_protect_status().get("write_protected", False),
                 },
                 "lan_inbound": list(self._lan_inbound),
+                "exposed_ports": list(self._exposed_ports),
                 "upload_stats": dict(self._upload_stats),
                 "recent_security_alerts": recent_sec_alerts,
                 "test_alert_active": now < self._test_alert_until,
@@ -446,6 +449,48 @@ class GuardEngine:
                     self._wake_widget_on_alert()
         self._prev_lan_keys = curr_lan_keys
 
+        # 3-e) 로컬 개발·AI·DB 서버 외부 개방(0.0.0.0 / [::]) 감시 (Vite/SGLang/ComfyUI/Ollama 등)
+        exposed_items = self.net_monitor.scan_exposed_dev_ports()
+        exposed_snapshot: list[dict[str, Any]] = []
+        curr_exposed_keys: set[str] = set()
+        for ep in exposed_items:
+            ekey = f"{ep.pid}:{ep.remote_ip}:{ep.remote_port}"
+            curr_exposed_keys.add(ekey)
+            match = self.rules.evaluate(category="network", process_name=ep.process_name)
+            exposed_snapshot.append(
+                {
+                    "pid": ep.pid,
+                    "process_name": ep.process_name,
+                    "bind_ip": ep.remote_ip,
+                    "port": ep.remote_port,
+                    "service": ep.remote_host,
+                    "allowed": match.allowed,
+                }
+            )
+            if ekey not in self._prev_exposed_keys:
+                detail = (
+                    f"[외부 노출 위험] {ep.remote_host} 서버({ep.process_name})가 "
+                    f"{ep.remote_ip}:{ep.remote_port}로 전체 개방됨 — 127.0.0.1로 제한하거나 종료하세요"
+                )
+                self.storage.add_event(
+                    category="exposed_port",
+                    severity="info" if match.allowed else "alert",
+                    process_name=ep.process_name,
+                    pid=ep.pid,
+                    target=f"{ep.remote_ip}:{ep.remote_port}",
+                    detail=detail,
+                    suppressed=match.allowed,
+                    matched_rule=match.matched_rule,
+                )
+                if toast_on and not match.allowed:
+                    self.notifier.notify(
+                        f"exposed:{ep.remote_port}:{ep.process_name}",
+                        "[보안 경고] 개발/AI 서버 외부(0.0.0.0) 노출!",
+                        detail,
+                    )
+                    self._wake_widget_on_alert()
+        self._prev_exposed_keys = curr_exposed_keys
+
         if self._scan_tick == 1 or self._scan_tick % 3 == 0:
             if settings.get("monitor_startup", "1") == "1":
                 for sa in self.startup_monitor.scan():
@@ -551,6 +596,7 @@ class GuardEngine:
             self._active_network = net_snapshot[:120]
             self._usb_drives = usb_snapshot
             self._lan_inbound = lan_snapshot
+            self._exposed_ports = exposed_snapshot
             self._upload_stats = upload_snapshot
             self._last_scan_ts = time.time()
 

@@ -694,6 +694,10 @@
             <div style="font-size:12.5px; color:var(--muted); margin-bottom:6px; font-weight:600;" data-i18n="sub_lan">사내망(LAN) 다른 PC 인바운드 접속 (RDP · SMB · SSH)</div>
             <div id="lan-inbound-list" class="empty"></div>
           </div>
+          <div class="sub-panel">
+            <div style="font-size:12.5px; color:var(--muted); margin-bottom:6px; font-weight:600;" data-i18n="sub_exposed">외부 개방(0.0.0.0) 개발·AI·DB 포트 (Vite · SGLang · Ollama · ComfyUI)</div>
+            <div id="exposed-ports-list" class="empty"></div>
+          </div>
         </div>
       </div>
 
@@ -814,6 +818,7 @@
               <option value="exfiltration" data-i18n="opt_exfil">파일 유출 의심</option>
               <option value="usb" data-i18n="opt_usb">USB 반출/연결</option>
               <option value="lan_inbound" data-i18n="opt_lan">사내망(LAN) 접속</option>
+              <option value="exposed_port" data-i18n="opt_exposed">외부 개방(0.0.0.0) 포트</option>
               <option value="file" data-i18n="opt_file">민감 폴더</option>
               <option value="startup" data-i18n="opt_startup">시작프로그램</option>
               <option value="mic" data-i18n="w_mic">마이크</option>
@@ -981,6 +986,9 @@
         canary_on: '함정 활성', canary_off: '꺼짐', canary_empty: '배치된 미끼 파일 없음',
         msg_canary_on: '숨김 카나리 미끼 파일을 배치했습니다.', msg_canary_off: '카나리 미끼 파일을 모두 삭제하고 비활성화했습니다.',
         opt_canary: '카나리 미끼 함정',
+        sub_exposed: '외부 개방(0.0.0.0) 개발·AI·DB 포트 (Vite · SGLang · Ollama · ComfyUI)',
+        empty_exposed: '외부(0.0.0.0)로 개방된 위험 개발·AI 포트가 없습니다. (안전)',
+        opt_exposed: '외부 개방(0.0.0.0) 포트',
       },
       en: {
         btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
@@ -1072,6 +1080,9 @@
         canary_on: 'Trap Active', canary_off: 'Disabled', canary_empty: 'No decoy files deployed',
         msg_canary_on: 'Hidden Canary Decoy files deployed.', msg_canary_off: 'All Canary Decoy files removed and disabled.',
         opt_canary: 'Canary Trap',
+        sub_exposed: 'Exposed (0.0.0.0) Dev · AI · DB Ports (Vite · SGLang · Ollama · ComfyUI)',
+        empty_exposed: 'No dev/AI/DB ports exposed on 0.0.0.0 (Safe).',
+        opt_exposed: 'Exposed Port (0.0.0.0)',
       },
       ja: {
         btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
@@ -1163,6 +1174,9 @@
         canary_on: 'トラップ稼働中', canary_off: 'オフ', canary_empty: '配置されたおとりファイルはありません',
         msg_canary_on: '隠しカナリアおとりファイルを配置しました。', msg_canary_off: 'おとりファイルをすべて削除し無効化しました。',
         opt_canary: 'カナリア罠',
+        sub_exposed: '外部公開 (0.0.0.0) 開発・AI・DBポート (Vite · SGLang · Ollama · ComfyUI)',
+        empty_exposed: '0.0.0.0 に公開された危険な開発・AIポートはありません（安全）。',
+        opt_exposed: '外部公開ポート (0.0.0.0)',
       },
       zh: {
         btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
@@ -1254,6 +1268,9 @@
         canary_on: '陷阱已启用', canary_off: '已关闭', canary_empty: '当前未部署诱饵文件',
         msg_canary_on: '已部署隐藏金丝雀诱饵文件。', msg_canary_off: '已清理并关闭金丝雀诱饵文件。',
         opt_canary: '金丝雀陷阱',
+        sub_exposed: '对外暴露 (0.0.0.0) 开发·AI·数据库端口 (Vite · SGLang · Ollama · ComfyUI)',
+        empty_exposed: '当前未检测到绑定到 0.0.0.0 的高危开发/AI端口（安全）。',
+        opt_exposed: '对外暴露端口 (0.0.0.0)',
       },
       es: {
         btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
@@ -1345,6 +1362,9 @@
         canary_on: 'Trampa Activa', canary_off: 'Desactivado', canary_empty: 'No hay archivos señuelo desplegados',
         msg_canary_on: 'Archivos Canario ocultos desplegados.', msg_canary_off: 'Archivos Canario eliminados y desactivados.',
         opt_canary: 'Trampa Canario',
+        sub_exposed: 'Puertos Dev · IA · BD Expuestos (0.0.0.0: Vite · SGLang · Ollama · ComfyUI)',
+        empty_exposed: 'No hay puertos dev/IA/BD expuestos en 0.0.0.0 (Seguro).',
+        opt_exposed: 'Puerto Expuesto (0.0.0.0)',
       }
     };
     let currentLang = 'ko';
@@ -1964,6 +1984,13 @@
           <tbody>${lanList.map(l => `<tr><td class="mono">${esc(l.remote_ip)}</td><td><span class="badge badge-alert">${esc(l.service)} (:${l.local_port})</span></td><td class="mono">${esc(l.process_name)}</td></tr>`).join('')}</tbody>
         </table>` : `<div class="empty">${t('empty_lan')}</div>`;
       }
+      const expList = st.exposed_ports || [];
+      const expBox = document.getElementById('exposed-ports-list');
+      if (expBox) {
+        expBox.innerHTML = expList.length ? `<table>
+          <tbody>${expList.map(p => `<tr><td class="mono">${esc(p.bind_ip)}:${p.port}</td><td><span class="badge badge-alert">${esc(p.service)}</span></td><td class="mono">${esc(p.process_name)}</td><td><button class="btn btn-sm btn-danger" data-act="kill-pid" data-pid="${p.pid}" data-name="${esc(p.process_name)}">${t('act_kill')}</button></td></tr>`).join('')}</tbody>
+        </table>` : `<div class="empty">${t('empty_exposed')}</div>`;
+      }
 
       // Live devices table
       const allDev = [...st.active_mic, ...st.active_camera];
@@ -2073,6 +2100,15 @@
       if (currentLang === 'ko') return raw;
       const proc = e.process_name || '';
       const target = e.target || '';
+      if (e.category === 'exposed_port') {
+        const tpl = {
+          en: `[Exposed Port Risk] ${proc} listening publicly on ${target} — bind to 127.0.0.1 or stop it`,
+          ja: `[外部公開リスク] ${proc} が ${target} で外部公開中 — 127.0.0.1 に制限するか終了してください`,
+          zh: `[对外暴露风险] ${proc} 正在 ${target} 公开监听 — 请改为 127.0.0.1 或立即停止`,
+          es: `[Puerto Expuesto] ${proc} escuchando públicamente en ${target} — cambia a 127.0.0.1 o deténlo`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
       if (e.category === 'canary') {
         const fname = (e.process_path || raw).split(/[\\/]/).pop() || raw;
         const tpl = {

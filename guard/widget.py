@@ -654,6 +654,7 @@ class PrivacyGuardWidget:
                         "usb": "cat_usb",
                         "lan_inbound": "cat_lan",
                         "canary": "cat_canary",
+                        "exposed_port": "cat_exposed",
                     }.get(top_cat, "cat_other")
                     reasons.append(self.s[cat_key])
                     detail_lines.append(str(sec_alerts[0].get("detail", "")))

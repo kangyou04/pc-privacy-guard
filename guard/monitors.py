@@ -505,6 +505,87 @@ class NetworkMonitor:
         except Exception:
             return []
 
+    def scan_exposed_dev_ports(self) -> list[NetworkConnection]:
+        """내 PC의 개발·AI·DB 서버 포트가 127.0.0.1이 아닌 0.0.0.0/[::]로 외부 개방됐는지 스캔한다."""
+        proc_map = self._refresh_process_map()
+        try:
+            proc_all = subprocess.run(
+                ["netstat", "-ano"],
+                capture_output=True,
+                text=True,
+                encoding="cp949",
+                errors="replace",
+                timeout=4,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return parse_exposed_listening_ports(proc_all.stdout or "", proc_map=proc_map)
+        except Exception:
+            return []
+
+
+EXPOSED_DEV_AI_PORTS: dict[int, str] = {
+    3000: "Node/Next Dev",
+    3001: "Node Dev",
+    3306: "MySQL",
+    4173: "Vite Preview",
+    5173: "Vite Dev",
+    5174: "Vite Dev",
+    5432: "PostgreSQL",
+    6379: "Redis",
+    7860: "Gradio/WebUI",
+    8000: "FastAPI/vLLM",
+    8080: "Dev Web/Proxy",
+    8188: "ComfyUI",
+    8888: "Jupyter",
+    11434: "Ollama AI",
+    27017: "MongoDB",
+    30000: "SGLang AI",
+}
+
+
+def parse_exposed_listening_ports(
+    stdout: str,
+    *,
+    proc_map: dict[int, str],
+) -> list[NetworkConnection]:
+    """netstat -ano 출력에서 0.0.0.0 또는 [::]로 외부 개방된 개발·AI·DB LISTENING 포트를 추출한다."""
+    exposed: list[NetworkConnection] = []
+    seen: set[str] = set()
+    for raw_line in stdout.splitlines():
+        parts = raw_line.split()
+        if len(parts) < 5 or parts[0].upper() != "TCP":
+            continue
+        local_ep, state, pid_str = parts[1], parts[3], parts[4]
+        if state.upper() != "LISTENING" or not pid_str.isdigit():
+            continue
+        local_ip, local_port = _split_endpoint(local_ep)
+        if local_port not in EXPOSED_DEV_AI_PORTS:
+            continue
+        if local_ip not in ("0.0.0.0", "::", "[::]"):
+            continue
+        pid = int(pid_str)
+        if pid <= 4:
+            continue
+        proc_name = proc_map.get(pid, f"pid-{pid}")
+        bind_host = "[::]" if ":" in local_ip else "0.0.0.0"
+        dedup = f"EXPOSED:{pid}:{bind_host}:{local_port}"
+        if dedup in seen:
+            continue
+        seen.add(dedup)
+        exposed.append(
+            NetworkConnection(
+                pid=pid,
+                process_name=proc_name,
+                local_addr=local_ep,
+                remote_ip=bind_host,
+                remote_port=local_port,
+                remote_host=EXPOSED_DEV_AI_PORTS[local_port],
+                state="EXPOSED_LISTEN",
+                proto="TCP",
+            )
+        )
+    return exposed
+
 
 def parse_netstat_udp_output(
     stdout: str,
