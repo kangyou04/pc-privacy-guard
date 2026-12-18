@@ -78,6 +78,7 @@
 
 ### Built-in Hardening
 - **Zero third-party dependencies** (Python stdlib + Windows APIs only).
+- **Automated Trivy CI Security Scan:** Every commit to `main` and every release EXE build is automatically scanned by **Aqua Security Trivy** (`vuln, secret, misconfig` — blocks release on any HIGH/CRITICAL finding) before packaging.
 - Localhost-only binding (`127.0.0.1`), `Host`/`Origin` DNS Rebinding defense, session-file CSRF token (`X-Guard-Token`), PBKDF2 PIN hashing + rate limit, Base64 PowerShell notifications, DOM XSS & CSV formula injection defenses.
 
 ### Limitations (What This Tool Does NOT Replace)

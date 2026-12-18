@@ -77,6 +77,7 @@
 
 ### 자체 보안 설계
 - **외부 패키지 0개** (공급망 위험 차단).
+- **Aqua Security Trivy 자동 보안·시크릿 스캔:** `main` 커밋 및 모든 Windows EXE 릴리스 빌드 직전에 **Trivy**로 코드 취약점·비밀키 유출·설정 오류(`HIGH`/`CRITICAL`)를 자동 검사하며, 통과한 빌드만 배포됩니다.
 - `127.0.0.1` 루프백 전용, `Host`/`Origin` DNS Rebinding 차단, 세션 파일 기반 CSRF 토큰, PIN PBKDF2 해시 + 5회 실패 60초 잠금, PowerShell Base64 전달, DOM XSS 및 CSV 수식 인젝션 방어.
 
 ### 한계 (반드시 알고 사용하세요)
