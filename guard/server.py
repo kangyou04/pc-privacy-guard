@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import secrets
+import threading
 import time
 from datetime import datetime
 from http import HTTPStatus
@@ -46,6 +47,7 @@ class GuardHTTPServer(ThreadingHTTPServer):
         self.csrf_token = secrets.token_urlsafe(24)
         self.pin_fail_count = 0
         self.pin_locked_until = 0.0
+        self.pin_lock = threading.Lock()
         super().__init__(server_address, GuardRequestHandler)
 
 
@@ -102,7 +104,10 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_json(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or "0")
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except (TypeError, ValueError):
+            return {}
         if length <= 0 or length > 1_000_000:
             return {}
         raw = self.rfile.read(length)
@@ -296,46 +301,48 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/usb/set-pin":
-            now = time.time()
-            if now < self.server.pin_locked_until:
-                wait = int(self.server.pin_locked_until - now) + 1
-                self._send_json({"ok": False, "error": f"PIN 오류가 누적되어 {wait}초간 잠겼습니다."}, HTTPStatus.TOO_MANY_REQUESTS)
-                return
             new_pin = str(data.get("new_pin", ""))
             old_pin = str(data.get("old_pin", ""))
-            if self.server.storage.has_usb_admin_pin() and not self.server.storage.verify_usb_admin_pin(old_pin):
-                self.server.pin_fail_count += 1
-                if self.server.pin_fail_count >= 5:
-                    self.server.pin_locked_until = now + 60.0
-                    self.server.pin_fail_count = 0
-                self._send_json({"ok": False, "error": "기존 관리자 PIN이 일치하지 않습니다."}, HTTPStatus.FORBIDDEN)
-                return
-            self.server.pin_fail_count = 0
-            try:
-                self.server.storage.set_usb_admin_pin(new_pin)
-                self._send_json({"ok": True, "message": "관리자 승인 PIN을 저장했습니다."})
-            except ValueError as exc:
-                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            with self.server.pin_lock:
+                now = time.time()
+                if now < self.server.pin_locked_until:
+                    wait = int(self.server.pin_locked_until - now) + 1
+                    self._send_json({"ok": False, "error": f"PIN 오류가 누적되어 {wait}초간 잠겼습니다."}, HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                if self.server.storage.has_usb_admin_pin() and not self.server.storage.verify_usb_admin_pin(old_pin):
+                    self.server.pin_fail_count += 1
+                    if self.server.pin_fail_count >= 5:
+                        self.server.pin_locked_until = now + 60.0
+                        self.server.pin_fail_count = 0
+                    self._send_json({"ok": False, "error": "기존 관리자 PIN이 일치하지 않습니다."}, HTTPStatus.FORBIDDEN)
+                    return
+                self.server.pin_fail_count = 0
+                try:
+                    self.server.storage.set_usb_admin_pin(new_pin)
+                    self._send_json({"ok": True, "message": "관리자 승인 PIN을 저장했습니다."})
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/usb/approve":
-            now = time.time()
-            if now < self.server.pin_locked_until:
-                wait = int(self.server.pin_locked_until - now) + 1
-                self._send_json({"ok": False, "error": f"PIN 오류가 누적되어 {wait}초간 잠겼습니다."}, HTTPStatus.TOO_MANY_REQUESTS)
-                return
-            if not self.server.storage.has_usb_admin_pin():
-                self._send_json({"ok": False, "error": "먼저 관리자 PIN을 설정해 주세요."}, HTTPStatus.BAD_REQUEST)
-                return
             pin = str(data.get("pin", ""))
-            if not self.server.storage.verify_usb_admin_pin(pin):
-                self.server.pin_fail_count += 1
-                if self.server.pin_fail_count >= 5:
-                    self.server.pin_locked_until = now + 60.0
-                    self.server.pin_fail_count = 0
-                self._send_json({"ok": False, "error": "관리자 PIN이 일치하지 않습니다."}, HTTPStatus.FORBIDDEN)
-                return
-            self.server.pin_fail_count = 0
+            with self.server.pin_lock:
+                now = time.time()
+                if now < self.server.pin_locked_until:
+                    wait = int(self.server.pin_locked_until - now) + 1
+                    self._send_json({"ok": False, "error": f"PIN 오류가 누적되어 {wait}초간 잠겼습니다."}, HTTPStatus.TOO_MANY_REQUESTS)
+                    return
+                if not self.server.storage.has_usb_admin_pin():
+                    self._send_json({"ok": False, "error": "먼저 관리자 PIN을 설정해 주세요."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not self.server.storage.verify_usb_admin_pin(pin):
+                    self.server.pin_fail_count += 1
+                    if self.server.pin_fail_count >= 5:
+                        self.server.pin_locked_until = now + 60.0
+                        self.server.pin_fail_count = 0
+                    self._send_json({"ok": False, "error": "관리자 PIN이 일치하지 않습니다."}, HTTPStatus.FORBIDDEN)
+                    return
+                self.server.pin_fail_count = 0
             try:
                 minutes = max(1, min(240, int(data.get("minutes", 10))))
             except (TypeError, ValueError):
@@ -345,7 +352,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             full_reason = f"{dept} · {reason}"
             until = time.time() + minutes * 60
             self.server.storage.update_settings(
-                {"usb_approved_until": str(until), "usb_approved_reason": full_reason}
+                {"usb_approved_until": str(until), "usb_approved_reason": full_reason},
+                allow_internal=True,
             )
             wp = set_usb_write_protect(False)
             self.server.storage.add_event(
@@ -364,7 +372,10 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/usb/lock":
-            self.server.storage.update_settings({"usb_approved_until": "0", "usb_approved_reason": ""})
+            self.server.storage.update_settings(
+                {"usb_approved_until": "0", "usb_approved_reason": ""},
+                allow_internal=True,
+            )
             wp = set_usb_write_protect(True)
             self.server.storage.add_event(
                 category="action",
@@ -432,7 +443,7 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/settings":
-            updated = self.server.storage.update_settings(data)
+            updated = self.server.storage.update_settings(data, allow_internal=False)
             if "canary_enabled" in data:
                 self.server.engine.sync_canary_decoys()
             self._send_json({"ok": True, "settings": updated})

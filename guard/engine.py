@@ -165,7 +165,7 @@ class GuardEngine:
                 "test_alert_active": now < self._test_alert_until,
                 "watched_folders_count": len(self.storage.list_watched_folders()),
                 "sysmon": self.sysmon_monitor.get_status(),
-                "settings": self.storage.get_settings(),
+                "settings": self.storage.get_public_settings(),
             }
 
     def scan_once(self) -> None:
@@ -289,7 +289,6 @@ class GuardEngine:
 
         self._prev_device_keys = current_device_keys
         self._prev_net_keys = current_net_keys
-        self._baseline_ready = True
         self._scan_tick += 1
 
         # 3) 민감 폴더 실시간 이벤트 소비 (매 틱) & 시작프로그램 변조 감시 (3틱마다)
@@ -599,13 +598,14 @@ class GuardEngine:
             self._exposed_ports = exposed_snapshot
             self._upload_stats = upload_snapshot
             self._last_scan_ts = time.time()
+        self._baseline_ready = True
 
     def _filter_allowed_browser_uploads(self, suspects: list[str]) -> tuple[list[str], str]:
         """브라우저 프로세스가 허용 웹(네트워크 허용) 도메인으로 업로드 중이면 경보 대상에서 제외한다."""
         if not any(s.lower() in BROWSER_PROCESSES for s in suspects):
             return suspects, ""
         try:
-            dom, verified, _ = self.device_monitor.browser_resolver.get_active_context()
+            dom, verified, _ = self.device_monitor.browser_resolver.get_active_browser_context()
         except Exception:
             return suspects, ""
         if not (verified and dom):

@@ -2227,7 +2227,7 @@
         </tbody></table>` : `<div class="empty">${t('empty_events')}</div>`;
 
       // Recent unallowed alerts card on Live tab
-      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound']);
+      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound', 'canary', 'exposed_port']);
       const alerts = list.filter(e => !e.suppressed && alertCats.has(e.category)).slice(0, 10);
       const alertBox = document.getElementById('recent-alerts-container');
       alertBox.innerHTML = alerts.length ? `<table>

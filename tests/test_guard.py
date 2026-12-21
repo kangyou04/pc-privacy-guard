@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -449,20 +450,32 @@ Active Connections
             note="Work Drive",
         )
         # 1) 허용 업무 웹(drive.google.com)에 업로드 중이면 chrome.exe/whale.exe 제외
-        engine.device_monitor.browser_resolver.get_active_context = lambda: ("drive.google.com", True, "Google Drive")
-        rem, dom = engine._filter_allowed_browser_uploads(["chrome.exe", "whale.exe"])
+        with patch.object(
+            engine.device_monitor.browser_resolver,
+            "get_active_browser_context",
+            return_value=("drive.google.com", True, "Google Drive"),
+        ):
+            rem, dom = engine._filter_allowed_browser_uploads(["chrome.exe", "whale.exe"])
         self.assertEqual(rem, [])
         self.assertEqual(dom, "drive.google.com")
 
         # 2) 미허용 낯선 사이트(evil-drop.xyz)에 업로드 중이면 그대로 경보 대상 유지
-        engine.device_monitor.browser_resolver.get_active_context = lambda: ("evil-drop.xyz", True, "Upload")
-        rem2, dom2 = engine._filter_allowed_browser_uploads(["chrome.exe"])
+        with patch.object(
+            engine.device_monitor.browser_resolver,
+            "get_active_browser_context",
+            return_value=("evil-drop.xyz", True, "Upload"),
+        ):
+            rem2, dom2 = engine._filter_allowed_browser_uploads(["chrome.exe"])
         self.assertEqual(rem2, ["chrome.exe"])
         self.assertEqual(dom2, "")
 
         # 3) URL 미검증(백그라운드/제목 스푸핑)은 자동 예외 절대 불가
-        engine.device_monitor.browser_resolver.get_active_context = lambda: ("drive.google.com", False, "Google Drive")
-        rem3, dom3 = engine._filter_allowed_browser_uploads(["chrome.exe"])
+        with patch.object(
+            engine.device_monitor.browser_resolver,
+            "get_active_browser_context",
+            return_value=("drive.google.com", False, "Google Drive"),
+        ):
+            rem3, dom3 = engine._filter_allowed_browser_uploads(["chrome.exe"])
         self.assertEqual(rem3, ["chrome.exe"])
         self.assertEqual(dom3, "")
 
@@ -488,6 +501,125 @@ Active Connections
                 ("[::]", 30000, "SGLang AI", "python.exe"),
             },
         )
+
+    def test_security_settings_pin_lock_and_kill_protection(self) -> None:
+        import urllib.error
+        import urllib.request
+        from guard.actions import terminate_process_by_pid
+        from guard.engine import GuardEngine
+        from guard.server import GuardHTTPServer
+
+        engine = GuardEngine(self.storage)
+        web_dir = Path(__file__).resolve().parent.parent / "web"
+        httpd = GuardHTTPServer(("127.0.0.1", 0), storage=self.storage, engine=engine, web_dir=web_dir)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            headers = {
+                "Content-Type": "application/json",
+                "X-Guard-Token": httpd.csrf_token,
+            }
+
+            def _post(path: str, payload: dict) -> tuple[int, dict]:
+                req = urllib.request.Request(
+                    base + path,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read().decode("utf-8"))
+
+            # 1) Set PIN and confirm /api/settings cannot overwrite internal PIN/approval keys
+            st, _ = _post("/api/usb/set-pin", {"new_pin": "2468"})
+            self.assertEqual(st, 200)
+            orig_hash = self.storage.get_settings().get("usb_admin_pin_hash", "")
+            self.assertTrue(orig_hash)
+
+            st, body = _post(
+                "/api/settings",
+                {
+                    "usb_admin_pin_hash": "",
+                    "usb_approved_until": "9999999999",
+                    "usb_approved_reason": "bypass",
+                    "toast_enabled": "0",
+                },
+            )
+            self.assertEqual(st, 200)
+            self.assertNotIn("usb_admin_pin_hash", body["settings"])
+            after_settings = self.storage.get_settings()
+            self.assertEqual(after_settings.get("usb_admin_pin_hash"), orig_hash)
+            self.assertNotEqual(after_settings.get("usb_approved_until"), "9999999999")
+            self.assertEqual(after_settings.get("toast_enabled"), "0")
+
+            # 2) /api/status must not expose usb_admin_pin_hash
+            with urllib.request.urlopen(base + "/api/status", timeout=5) as resp:
+                status_data = json.loads(resp.read().decode("utf-8"))
+            self.assertNotIn("usb_admin_pin_hash", status_data["settings"])
+
+            # 3) 5 wrong PIN attempts trigger HTTP 429 lockout on the 6th attempt
+            for _ in range(5):
+                code, _ = _post("/api/usb/approve", {"pin": "0000"})
+                self.assertEqual(code, 403)
+            code, _ = _post("/api/usb/approve", {"pin": "2468"})
+            self.assertEqual(code, 429)
+
+            # 4) Non-numeric Content-Length does not crash the server with 500
+            bad_len_req = urllib.request.Request(
+                base + "/api/settings",
+                data=b"",
+                headers={"Content-Length": "abc", "X-Guard-Token": httpd.csrf_token},
+                method="POST",
+            )
+            with urllib.request.urlopen(bad_len_req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        # 5) PID kill refuses protected OS process even if caller spoofs process_name
+        with patch("guard.actions._get_process_name_by_pid", return_value="lsass.exe"), patch(
+            "guard.actions.subprocess.run"
+        ) as mock_run:
+            res_empty = terminate_process_by_pid(9999, process_name="")
+            res_spoof = terminate_process_by_pid(9999, process_name="benign.exe")
+        self.assertFalse(res_empty["ok"])
+        self.assertFalse(res_spoof["ok"])
+        mock_run.assert_not_called()
+
+    def test_lan_baseline_and_live_alert_categories(self) -> None:
+        from guard.engine import GuardEngine
+        from guard.monitors import NetworkConnection
+
+        engine = GuardEngine(self.storage)
+        first_conn = NetworkConnection(
+            pid=400, process_name="svchost.exe", local_addr="192.168.0.10:445", proto="TCP", remote_ip="192.168.0.50", remote_port=445, remote_host="SMB"
+        )
+        second_conn = NetworkConnection(
+            pid=401, process_name="svchost.exe", local_addr="192.168.0.10:3389", proto="TCP", remote_ip="192.168.0.99", remote_port=3389, remote_host="RDP"
+        )
+        with patch.object(engine.device_monitor, "scan_active", return_value=[]), \
+             patch.object(engine.net_monitor, "scan_external_connections", return_value=[]), \
+             patch.object(engine.net_monitor, "scan_exposed_dev_ports", return_value=[]), \
+             patch.object(engine.folder_monitor, "scan_folders", return_value=[]), \
+             patch.object(engine.startup_monitor, "scan", return_value=[]), \
+             patch.object(engine.usb_monitor, "scan", return_value=([], [])), \
+             patch.object(engine.net_monitor, "scan_lan_inbound", side_effect=[[first_conn], [first_conn, second_conn]]):
+            engine.scan_once()
+            self.assertEqual(self.storage.list_events(category="lan_inbound"), [])
+            engine.scan_once()
+            lan_events = self.storage.list_events(category="lan_inbound")
+            self.assertEqual(len(lan_events), 1)
+            self.assertIn("192.168.0.99", lan_events[0]["target"])
+
+        index_html = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("'canary'", index_html)
+        self.assertIn("'exposed_port'", index_html)
 
 
 if __name__ == "__main__":

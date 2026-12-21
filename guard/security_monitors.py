@@ -204,6 +204,7 @@ class _WinDirWatcher:
         self.on_events = on_events
         self._stop_event = threading.Event()
         self._handle: int | None = None
+        self._handle_lock = threading.Lock()
         self._thread = threading.Thread(
             target=self._run, name=f"DirWatch-{Path(folder).name}", daemon=True
         )
@@ -213,13 +214,14 @@ class _WinDirWatcher:
 
     def stop(self) -> None:
         self._stop_event.set()
-        if self._handle and self._handle != _INVALID_HANDLE_VALUE:
+        with self._handle_lock:
+            h, self._handle = self._handle, None
+        if h and h != _INVALID_HANDLE_VALUE:
             try:
-                ctypes.windll.kernel32.CancelIoEx(ctypes.c_void_p(self._handle), None)
-                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self._handle))
+                ctypes.windll.kernel32.CancelIoEx(ctypes.c_void_p(h), None)
+                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
             except Exception:
                 pass
-            self._handle = None
 
     def _run(self) -> None:
         if os.name != "nt":
@@ -271,12 +273,13 @@ class _WinDirWatcher:
             if events:
                 self.on_events(self.folder, events)
 
-        if self._handle:
+        with self._handle_lock:
+            h_close, self._handle = self._handle, None
+        if h_close and h_close != _INVALID_HANDLE_VALUE:
             try:
-                kernel32.CloseHandle(ctypes.c_void_p(self._handle))
+                kernel32.CloseHandle(ctypes.c_void_p(h_close))
             except Exception:
                 pass
-            self._handle = None
 
 
 class SensitiveFolderMonitor:
@@ -301,75 +304,75 @@ class SensitiveFolderMonitor:
     def _on_win_events(self, folder: str, events: list[tuple[int, str]]) -> None:
         now = time.time()
         alerts: list[FolderAlert] = []
-        dq = self._recent_change_times.setdefault(folder, deque())
-        for action, full_path in events:
-            # 노이즈 경로(캐시/임시) 제외
-            low = full_path.lower()
-            if any(x in low for x in ("\\node_modules\\", "\\.git\\", "\\__pycache__\\")):
-                continue
-            dq.append(now)
-            fname = Path(full_path).name.lower()
-            # 카나리 미끼 파일 변조·삭제·이름변경은 오탐 0% 최고 등급 즉시 경보
-            if CanaryDecoyManager.is_canary_path(full_path):
-                action_map = {1: "생성", 2: "삭제", 3: "수정/암호화", 4: "이름변경", 5: "이름변경"}
-                act_txt = action_map.get(action, "접근")
-                alerts.append(
-                    FolderAlert(
-                        kind="canary_triggered",
-                        folder=folder,
-                        file_path=full_path,
-                        detail=f"[카나리 미끼 함정 발동] 숨김 미끼 파일 {act_txt} 감지: {Path(full_path).name}",
-                        severity="alert",
-                    )
-                )
-                continue
-            # action: 1=ADDED, 2=REMOVED, 3=MODIFIED, 4=RENAMED_OLD, 5=RENAMED_NEW
-            if action in (1, 3, 5):
-                ext = Path(full_path).suffix.lower()
-                if ext in ARCHIVE_EXTS:
-                    size_mb = 0.0
-                    try:
-                        size_mb = os.path.getsize(full_path) / (1024 * 1024)
-                    except OSError:
-                        pass
+        with self._lock:
+            dq = self._recent_change_times.setdefault(folder, deque())
+            for action, full_path in events:
+                # 노이즈 경로(캐시/임시) 제외
+                low = full_path.lower()
+                if any(x in low for x in ("\\node_modules\\", "\\.git\\", "\\__pycache__\\")):
+                    continue
+                dq.append(now)
+                fname = Path(full_path).name.lower()
+                # 카나리 미끼 파일 변조·삭제·이름변경은 오탐 0% 최고 등급 즉시 경보
+                if CanaryDecoyManager.is_canary_path(full_path):
+                    action_map = {1: "생성", 2: "삭제", 3: "수정/암호화", 4: "이름변경", 5: "이름변경"}
+                    act_txt = action_map.get(action, "접근")
                     alerts.append(
                         FolderAlert(
-                            kind="archive_created",
+                            kind="canary_triggered",
                             folder=folder,
                             file_path=full_path,
-                            detail=f"민감 폴더에 압축 파일 생성/변경: {Path(full_path).name} ({size_mb:.2f} MB)",
-                            severity="warn",
-                        )
-                    )
-                elif ext in SENSITIVE_EXTS or fname in SENSITIVE_FILENAMES:
-                    alerts.append(
-                        FolderAlert(
-                            kind="sensitive_changed",
-                            folder=folder,
-                            file_path=full_path,
-                            detail=f"민감 자격증명/키 파일 변경 감지: {Path(full_path).name}",
+                            detail=f"[카나리 미끼 함정 발동] 숨김 미끼 파일 {act_txt} 감지: {Path(full_path).name}",
                             severity="alert",
                         )
                     )
+                    continue
+                # action: 1=ADDED, 2=REMOVED, 3=MODIFIED, 4=RENAMED_OLD, 5=RENAMED_NEW
+                if action in (1, 3, 5):
+                    ext = Path(full_path).suffix.lower()
+                    if ext in ARCHIVE_EXTS:
+                        size_mb = 0.0
+                        try:
+                            size_mb = os.path.getsize(full_path) / (1024 * 1024)
+                        except OSError:
+                            pass
+                        alerts.append(
+                            FolderAlert(
+                                kind="archive_created",
+                                folder=folder,
+                                file_path=full_path,
+                                detail=f"민감 폴더에 압축 파일 생성/변경: {Path(full_path).name} ({size_mb:.2f} MB)",
+                                severity="warn",
+                            )
+                        )
+                    elif ext in SENSITIVE_EXTS or fname in SENSITIVE_FILENAMES:
+                        alerts.append(
+                            FolderAlert(
+                                kind="sensitive_changed",
+                                folder=folder,
+                                file_path=full_path,
+                                detail=f"민감 자격증명/키 파일 변경 감지: {Path(full_path).name}",
+                                severity="alert",
+                            )
+                        )
 
-        # 최근 5초 내 15건 이상 대량 변동 감지 (랜섬웨어·대량 수집)
-        while dq and now - dq[0] > 5.0:
-            dq.popleft()
-        if len(dq) >= 15:
-            cnt = len(dq)
-            dq.clear()
-            alerts.append(
-                FolderAlert(
-                    kind="mass_change",
-                    folder=folder,
-                    file_path=folder,
-                    detail=f"민감 폴더 단시간 대량 파일 변동 ({cnt}건 / 5초)",
-                    severity="alert",
+            # 최근 5초 내 15건 이상 대량 변동 감지 (랜섬웨어·대량 수집)
+            while dq and now - dq[0] > 5.0:
+                dq.popleft()
+            if len(dq) >= 15:
+                cnt = len(dq)
+                dq.clear()
+                alerts.append(
+                    FolderAlert(
+                        kind="mass_change",
+                        folder=folder,
+                        file_path=folder,
+                        detail=f"민감 폴더 단시간 대량 파일 변동 ({cnt}건 / 5초)",
+                        severity="alert",
+                    )
                 )
-            )
 
-        if alerts:
-            with self._lock:
+            if alerts:
                 self._pending.extend(alerts)
                 self.last_alert_ts = now
                 self.last_alert_detail = alerts[0].detail

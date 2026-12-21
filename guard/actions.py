@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import os
 import re
 import subprocess
@@ -119,12 +121,41 @@ def block_app_outbound_firewall(process_path: str, process_name: str) -> dict[st
         return {"ok": False, "message": f"방화벽 명령 실행 오류: {exc}"}
 
 
+def _get_process_name_by_pid(pid: int) -> str:
+    """OS에서 실제 PID에 해당하는 프로세스 이미지명을 조회한다."""
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            encoding="cp949",
+            errors="replace",
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode != 0:
+            return ""
+        line = (proc.stdout or "").strip().splitlines()
+        if not line:
+            return ""
+        row = next(csv.reader(io.StringIO(line[0])), [])
+        if len(row) >= 2 and row[1].strip() == str(pid):
+            return row[0].strip().lower()
+    except Exception:
+        return ""
+    return ""
+
+
 def terminate_process_by_pid(pid: int, process_name: str = "") -> dict[str, Any]:
     """지정된 PID 프로세스를 강제 종료한다 (시스템 핵심 프로세스 및 자기 자신 보호)."""
     if not isinstance(pid, int) or pid <= 4 or pid == os.getpid():
         return {"ok": False, "message": "종료할 수 없는 시스템 또는 감시 앱 PID입니다."}
-    if (process_name or "").strip().lower() in PROTECTED_PROCESS_NAMES:
+    declared_name = (process_name or "").strip().lower()
+    if declared_name in PROTECTED_PROCESS_NAMES:
         return {"ok": False, "message": f"Windows 핵심 프로세스({process_name})는 종료할 수 없습니다."}
+    actual_name = _get_process_name_by_pid(pid)
+    if actual_name in PROTECTED_PROCESS_NAMES:
+        return {"ok": False, "message": f"Windows 핵심 프로세스({actual_name})는 종료할 수 없습니다."}
     try:
         proc = subprocess.run(
             ["taskkill", "/PID", str(pid), "/F"],

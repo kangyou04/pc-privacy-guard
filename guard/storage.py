@@ -157,28 +157,35 @@ class GuardStorage:
                         )
 
     # --- Settings ---
+    PUBLIC_SETTING_KEYS = {
+        "toast_enabled",
+        "monitor_mic",
+        "monitor_camera",
+        "monitor_network",
+        "monitor_files",
+        "monitor_startup",
+        "upload_alert_mb",
+        "poll_interval_sec",
+        "language",
+        "alert_center_popup",
+        "canary_enabled",
+    }
+    INTERNAL_SETTING_KEYS = {
+        "usb_admin_pin_hash",
+        "usb_approved_until",
+        "usb_approved_reason",
+    }
+
     def get_settings(self) -> dict[str, str]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
             return {r["key"]: r["value"] for r in rows}
 
-    def update_settings(self, updates: dict[str, Any]) -> dict[str, str]:
-        allowed_keys = {
-            "toast_enabled",
-            "monitor_mic",
-            "monitor_camera",
-            "monitor_network",
-            "monitor_files",
-            "monitor_startup",
-            "upload_alert_mb",
-            "poll_interval_sec",
-            "language",
-            "usb_admin_pin_hash",
-            "usb_approved_until",
-            "usb_approved_reason",
-            "alert_center_popup",
-            "canary_enabled",
-        }
+    def get_public_settings(self) -> dict[str, str]:
+        return {k: v for k, v in self.get_settings().items() if k != "usb_admin_pin_hash"}
+
+    def update_settings(self, updates: dict[str, Any], *, allow_internal: bool = False) -> dict[str, str]:
+        allowed_keys = self.PUBLIC_SETTING_KEYS | (self.INTERNAL_SETTING_KEYS if allow_internal else set())
         with self._lock, self._connect() as conn:
             for k, v in updates.items():
                 if k in allowed_keys:
@@ -187,7 +194,7 @@ class GuardStorage:
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (k, str(v)),
                     )
-        return self.get_settings()
+        return self.get_public_settings() if not allow_internal else self.get_settings()
 
     # --- Events ---
     def add_event(
@@ -466,7 +473,7 @@ class GuardStorage:
             raise ValueError("관리자 PIN은 4~32자로 입력해 주세요.")
         salt = secrets.token_hex(16)
         dk = hashlib.pbkdf2_hmac("sha256", clean.encode("utf-8"), salt.encode("ascii"), 120_000).hex()
-        self.update_settings({"usb_admin_pin_hash": f"{salt}:{dk}"})
+        self.update_settings({"usb_admin_pin_hash": f"{salt}:{dk}"}, allow_internal=True)
 
     def verify_usb_admin_pin(self, pin: str) -> bool:
         stored = self.get_settings().get("usb_admin_pin_hash", "").strip()
