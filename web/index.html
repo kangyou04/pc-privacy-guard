@@ -658,6 +658,10 @@
             <input type="checkbox" id="toggle-center-popup" />
             <span data-i18n="center_popup_label">이상 감지 시 화면 정중앙 알림 팝업 자동 표시</span>
           </label>
+          <label class="toggle" style="margin-left:6px;">
+            <input type="checkbox" id="toggle-downloads" checked />
+            <span data-i18n="downloads_toggle_label">Downloads 폴더 직접 다운로드 실시간 보안 스캔</span>
+          </label>
         </div>
         <div id="autostart-status-text" style="font-size:12px; color:var(--muted);">
           자동 실행 상태 확인 중...
@@ -819,6 +823,7 @@
               <option value="usb" data-i18n="opt_usb">USB 반출/연결</option>
               <option value="lan_inbound" data-i18n="opt_lan">사내망(LAN) 접속</option>
               <option value="exposed_port" data-i18n="opt_exposed">외부 개방(0.0.0.0) 포트</option>
+              <option value="download" data-i18n="opt_download">다운로드 보안 스캔</option>
               <option value="file" data-i18n="opt_file">민감 폴더</option>
               <option value="startup" data-i18n="opt_startup">시작프로그램</option>
               <option value="mic" data-i18n="w_mic">마이크</option>
@@ -989,6 +994,10 @@
         sub_exposed: '외부 개방(0.0.0.0) 개발·AI·DB 포트 (Vite · SGLang · Ollama · ComfyUI)',
         empty_exposed: '외부(0.0.0.0)로 개방된 위험 개발·AI 포트가 없습니다. (안전)',
         opt_exposed: '외부 개방(0.0.0.0) 포트',
+        downloads_toggle_label: 'Downloads 폴더 직접 다운로드 실시간 보안 스캔',
+        msg_downloads_on: 'Downloads 폴더 실시간 보안 스캔을 켰습니다.',
+        msg_downloads_off: 'Downloads 폴더 실시간 보안 스캔을 껐습니다.',
+        opt_download: '다운로드 보안 스캔',
       },
       en: {
         btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
@@ -1083,6 +1092,10 @@
         sub_exposed: 'Exposed (0.0.0.0) Dev · AI · DB Ports (Vite · SGLang · Ollama · ComfyUI)',
         empty_exposed: 'No dev/AI/DB ports exposed on 0.0.0.0 (Safe).',
         opt_exposed: 'Exposed Port (0.0.0.0)',
+        downloads_toggle_label: 'Real-time security scan for Downloads folder',
+        msg_downloads_on: 'Downloads folder real-time scan enabled.',
+        msg_downloads_off: 'Downloads folder real-time scan disabled.',
+        opt_download: 'Download Scan',
       },
       ja: {
         btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
@@ -1177,6 +1190,10 @@
         sub_exposed: '外部公開 (0.0.0.0) 開発・AI・DBポート (Vite · SGLang · Ollama · ComfyUI)',
         empty_exposed: '0.0.0.0 に公開された危険な開発・AIポートはありません（安全）。',
         opt_exposed: '外部公開ポート (0.0.0.0)',
+        downloads_toggle_label: 'Downloads フォルダの直接ダウンロードをリアルタイム検査',
+        msg_downloads_on: 'Downloads フォルダのリアルタイム検査を有効にしました。',
+        msg_downloads_off: 'Downloads フォルダのリアルタイム検査をオフにしました。',
+        opt_download: 'ダウンロード検査',
       },
       zh: {
         btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
@@ -1271,6 +1288,10 @@
         sub_exposed: '对外暴露 (0.0.0.0) 开发·AI·数据库端口 (Vite · SGLang · Ollama · ComfyUI)',
         empty_exposed: '当前未检测到绑定到 0.0.0.0 的高危开发/AI端口（安全）。',
         opt_exposed: '对外暴露端口 (0.0.0.0)',
+        downloads_toggle_label: 'Downloads 下载目录实时安全扫描',
+        msg_downloads_on: '已开启 Downloads 下载目录实时安全扫描。',
+        msg_downloads_off: '已关闭 Downloads 下载目录实时安全扫描。',
+        opt_download: '下载安全扫描',
       },
       es: {
         btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
@@ -1365,6 +1386,10 @@
         sub_exposed: 'Puertos Dev · IA · BD Expuestos (0.0.0.0: Vite · SGLang · Ollama · ComfyUI)',
         empty_exposed: 'No hay puertos dev/IA/BD expuestos en 0.0.0.0 (Seguro).',
         opt_exposed: 'Puerto Expuesto (0.0.0.0)',
+        downloads_toggle_label: 'Escaneo en tiempo real de la carpeta Descargas',
+        msg_downloads_on: 'Escaneo en tiempo real de Descargas activado.',
+        msg_downloads_off: 'Escaneo en tiempo real de Descargas desactivado.',
+        opt_download: 'Escaneo de Descargas',
       }
     };
     let currentLang = 'ko';
@@ -1821,6 +1846,16 @@
       showToast(enabled ? t('msg_center_popup_on') : t('msg_center_popup_off'));
     });
 
+    document.getElementById('toggle-downloads').addEventListener('change', async (e) => {
+      const enabled = e.target.checked;
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ monitor_downloads: enabled ? '1' : '0' })
+      });
+      showToast(enabled ? t('msg_downloads_on') : t('msg_downloads_off'));
+    });
+
     document.getElementById('toggle-canary').addEventListener('change', async (e) => {
       const enabled = e.target.checked;
       await apiFetch('/api/settings', {
@@ -1929,6 +1964,8 @@
       document.getElementById('toggle-toast').checked = (st.settings?.toast_enabled ?? '1') === '1';
       const cpEl = document.getElementById('toggle-center-popup');
       if (cpEl) cpEl.checked = (st.settings?.alert_center_popup ?? '0') === '1';
+      const dlEl = document.getElementById('toggle-downloads');
+      if (dlEl) dlEl.checked = (st.settings?.monitor_downloads ?? '1') === '1';
       if (document.activeElement !== document.getElementById('upload-threshold')) {
         document.getElementById('upload-threshold').value = st.settings?.upload_alert_mb ?? '5';
       }
@@ -2100,6 +2137,15 @@
       if (currentLang === 'ko') return raw;
       const proc = e.process_name || '';
       const target = e.target || '';
+      if (e.category === 'download') {
+        const tpl = {
+          en: `[Risky Download] ${target} — inspect before opening or test inside Windows Sandbox`,
+          ja: `[危険なダウンロード] ${target} — 開く前に確認するか Windows Sandbox で検証してください`,
+          zh: `[高危下载文件] ${target} — 打开前请先核查或在 Windows Sandbox 中测试`,
+          es: `[Descarga Riesgosa] ${target} — revisa antes de abrir o prueba en Windows Sandbox`,
+        };
+        return tpl[currentLang] || tpl.en;
+      }
       if (e.category === 'exposed_port') {
         const tpl = {
           en: `[Exposed Port Risk] ${proc} listening publicly on ${target} — bind to 127.0.0.1 or stop it`,

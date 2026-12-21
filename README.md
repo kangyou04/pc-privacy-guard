@@ -70,6 +70,7 @@
 5. **External TCP/UDP · Office LAN Inbound · Exposed Dev/AI Ports (`0.0.0.0`) · Startup Tampering**
    - Monitors public IP TCP/UDP connections, **inbound LAN connections from other office PCs** (RDP `3389`, SMB `445`, SSH `22`, WinRM `5985`, VNC `5900`), and `HKCU/HKLM Run` / `Startup` changes.
    - **Exposed Dev/AI/DB Port Watch (`0.0.0.0` / `[::]`):** Alerts immediately if local Vite (`5173`), SGLang (`30000`), Ollama (`11434`), ComfyUI (`8188`), Node (`3000`), or DB servers are accidentally bound publicly instead of `127.0.0.1`, with one-click Force Kill.
+   - **Downloads Folder Real-Time Security Scanner:** Scans direct browser downloads (Chrome/Edge/Whale) within ~1 second — inspects **`.zip` archives in memory without extracting** (hidden `.exe`/scripts/AI hooks/droppers), **risky scripts**, and **Hugging Face Pickle models (`.pt`/`.ckpt`/`.pkl`)** before you open them.
    - Optional **Microsoft Sysmon** log integration (`sysmon-privacy-config.xml`).
 6. **5 Languages Built-in**: Switch between `한국어`, `English`, `日本語`, `中文`, `Español` in the top header (syncs both dashboard and mini widget).
 

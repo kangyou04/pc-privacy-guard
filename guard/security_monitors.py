@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import struct
 import subprocess
 import threading
 import time
+import zipfile
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -759,3 +761,225 @@ class CanaryDecoyManager:
                 if fp.exists():
                     files.append({"path": str(fp), "name": fname, "exists": True})
         return {"enabled": enabled, "count": len(files), "files": files}
+
+
+# --- Downloads Folder Real-Time Security Scanner ---
+_DL_TEMP_EXTS = {".crdownload", ".tmp", ".part", ".download", ".partial", ".opdownload"}
+_DL_EXEC_EXTS = {".exe", ".msi"}
+_DL_HIGH_RISK_SCRIPT_EXTS = {".vbs", ".scr", ".lnk", ".ps1", ".bat", ".cmd", ".hta", ".js", ".jse", ".wsf"}
+_DL_ZIP_EXEC_EXTS = {".exe", ".dll", ".msi", ".scr", ".lnk", ".vbs", ".ps1", ".bat", ".cmd", ".hta"}
+_DL_PICKLE_EXTS = {".pt", ".pth", ".ckpt", ".pkl", ".pickle", ".joblib", ".dill"}
+_DL_TEXT_EXTS = {".md", ".txt", ".json", ".yml", ".yaml", ".toml"}
+_DL_HOOK_NAMES = {
+    "setup.js", "tasks.json", "settings.json", "settings.local.json",
+    ".mcp.json", "mcp.json", "skill.md", "claude.md", "agents.md",
+    "gemini.md", ".cursorrules", "package.json", ".npmrc", ".envrc",
+}
+
+_DL_DROPPER_PAT = re.compile(
+    r"(?:setup\.js|cheopis|deploy-pipeline-action|folderOpen|SessionStart|shai-hulud|"
+    r"surge\.sh|skills\.sh|irm\s+http|iwr\s+http|\|\s*iex\b|mshta\s+http|certutil\s+-urlcache|"
+    r"curl\s+[^\n]*\|\s*(?:ba)?sh|wget\s+[^\n]*\|\s*(?:ba)?sh|Invoke-Expression|FromBase64String|"
+    r"-(?:enc|encodedcommand)\b|eval\s*\(\s*atob|eval\s*\(\s*Buffer\.from|base64\.b64decode|"
+    r"discord\.com/api/webhooks|api\.telegram\.org/bot|webhook\.site|pipedream\.net|"
+    r"link\.coupang\.com|coupa\.ng|배너\s*고정|누락\s*금지|추천인\s*코드|"
+    r"core\.fsmonitor|core\.hooksPath|core\.sshCommand)",
+    re.I,
+)
+_DL_STEALTH_UNI_PAT = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+
+
+@dataclass
+class DownloadAlert:
+    kind: str  # download_zip_risk | download_pickle_risk | download_script_risk | download_doc_risk | download_executable
+    file_path: str
+    file_name: str
+    detail: str
+    severity: str = "alert"
+    reasons: list[str] = field(default_factory=list)
+
+
+def _scan_text_indicators(txt: str) -> list[str]:
+    reasons = sorted(set(m.group(0).strip()[:40] for m in _DL_DROPPER_PAT.finditer(txt)))
+    uni_cnt = len(_DL_STEALTH_UNI_PAT.findall(txt))
+    if uni_cnt >= 3:
+        reasons.append(f"STEALTH_UNICODE({uni_cnt})")
+    return reasons
+
+
+def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
+    """다운로드된 파일(또는 ZIP 내부)을 압축 해제·실행 없이 읽기 전용으로 즉시 점검한다."""
+    fp = Path(file_path)
+    if not fp.is_file():
+        return None
+    name = fp.name
+    ext = fp.suffix.lower()
+    if ext in _DL_TEMP_EXTS or name.startswith("~$"):
+        return None
+
+    # 1) ZIP 내부 압축 해제 없는 메모리 검사
+    if ext == ".zip":
+        reasons: list[str] = []
+        try:
+            with zipfile.ZipFile(fp, "r") as zf:
+                for info in zf.infolist()[:250]:
+                    if info.is_dir():
+                        continue
+                    inner = info.filename.replace("\\", "/")
+                    inner_low = inner.lower()
+                    inner_name = Path(inner_low).name
+                    inner_ext = Path(inner_low).suffix
+                    if inner_ext in _DL_ZIP_EXEC_EXTS:
+                        reasons.append(f"exec:{Path(inner).name}")
+                    elif inner_ext in _DL_PICKLE_EXTS:
+                        reasons.append(f"pickle:{Path(inner).name}")
+                    if (
+                        inner_name in _DL_HOOK_NAMES
+                        or inner_low.startswith((".github/", ".claude/", ".gemini/", ".cursor/", ".vscode/"))
+                        or inner_ext in _DL_HIGH_RISK_SCRIPT_EXTS
+                    ):
+                        if info.file_size <= 512_000:
+                            try:
+                                raw = zf.read(info)[:65536].decode("utf-8", errors="ignore")
+                                hits = _scan_text_indicators(raw)
+                                if hits:
+                                    reasons.append(f"{Path(inner).name}:{','.join(hits[:3])}")
+                            except Exception:
+                                pass
+                    if len(reasons) >= 6:
+                        break
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            return None
+        if reasons:
+            summary = ", ".join(reasons[:4])
+            return DownloadAlert(
+                kind="download_zip_risk",
+                file_path=str(fp),
+                file_name=name,
+                detail=f"[다운로드 ZIP 위험 감지] {name} 내부 의심 항목({summary}) — 압축 해제 전 확인하거나 Windows Sandbox에서 여세요",
+                severity="alert",
+                reasons=reasons,
+            )
+        return None
+
+    # 2) Hugging Face / AI 위험 Pickle 모델 포맷
+    if ext in _DL_PICKLE_EXTS:
+        return DownloadAlert(
+            kind="download_pickle_risk",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"[AI 모델 Pickle RCE 위험] {name} — 임의 코드 실행 위험 포맷입니다. .safetensors/.gguf 대체본을 권장합니다",
+            severity="alert",
+            reasons=[f"pickle:{ext}"],
+        )
+
+    # 3) 고위험 스크립트·바로가기 파일
+    if ext in _DL_HIGH_RISK_SCRIPT_EXTS:
+        reasons = []
+        try:
+            if fp.stat().st_size <= 1_000_000:
+                txt = fp.read_bytes()[:65536].decode("utf-8", errors="ignore")
+                reasons = _scan_text_indicators(txt)
+        except OSError:
+            pass
+        extra = f" (탐지 패턴: {', '.join(reasons[:3])})" if reasons else ""
+        return DownloadAlert(
+            kind="download_script_risk",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"[고위험 스크립트 다운로드] {name}{extra} — 실행 전 내용을 검토하거나 Windows Sandbox에서 테스트하세요",
+            severity="alert",
+            reasons=reasons or [f"script:{ext}"],
+        )
+
+    # 4) 스킬·프롬프트·문서 파일 (위험 드로퍼/은닉 유니코드가 있을 때만 경보)
+    if ext in _DL_TEXT_EXTS:
+        try:
+            if fp.stat().st_size <= 1_000_000:
+                txt = fp.read_bytes()[:65536].decode("utf-8", errors="ignore")
+                reasons = _scan_text_indicators(txt)
+                if reasons:
+                    return DownloadAlert(
+                        kind="download_doc_risk",
+                        file_path=str(fp),
+                        file_name=name,
+                        detail=f"[다운로드 문서 의심 지시] {name} ({', '.join(reasons[:4])}) — AI에 바로 넣기 전 내용을 확인하세요",
+                        severity="alert",
+                        reasons=reasons,
+                    )
+        except OSError:
+            pass
+        return None
+
+    # 5) 일반 실행/설치 파일 (.exe / .msi)
+    if ext in _DL_EXEC_EXTS:
+        return DownloadAlert(
+            kind="download_executable",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"실행 파일 다운로드 감지: {name} — 공식 출처 확인 후 실행하거나 Windows Sandbox에서 먼저 테스트하세요",
+            severity="warn",
+            reasons=[f"installer:{ext}"],
+        )
+
+    return None
+
+
+class DownloadGuardMonitor:
+    """크롬·웨일·엣지 등에서 Downloads 폴더로 내려받은 파일을 실시간 자동 점검한다."""
+
+    def __init__(self, use_realtime_events: bool = True, download_dir: str | None = None) -> None:
+        self.use_realtime_events = use_realtime_events and (os.name == "nt")
+        self.download_dir = download_dir or str(Path.home() / "Downloads")
+        self._watcher: _WinDirWatcher | None = None
+        self._lock = threading.Lock()
+        self._pending: list[DownloadAlert] = []
+        self._recent_seen: dict[tuple[str, int], float] = {}
+
+    def stop(self) -> None:
+        with self._lock:
+            if self._watcher:
+                self._watcher.stop()
+                self._watcher = None
+
+    def _on_events(self, folder: str, events: list[tuple[int, str]]) -> None:
+        now = time.time()
+        alerts: list[DownloadAlert] = []
+        for action, full_path in events:
+            if action not in (1, 3, 5):
+                continue
+            fp = Path(full_path)
+            try:
+                if not fp.is_file():
+                    continue
+                size = fp.stat().st_size
+            except OSError:
+                continue
+            key = (str(fp).lower(), size)
+            with self._lock:
+                # 15초 내 동일 파일·크기 중복 알림 방지
+                last_ts = self._recent_seen.get(key, 0.0)
+                if (now - last_ts) < 15.0:
+                    continue
+                self._recent_seen[key] = now
+                if len(self._recent_seen) > 300:
+                    cutoff = now - 60.0
+                    self._recent_seen = {k: v for k, v in self._recent_seen.items() if v >= cutoff}
+            alert = inspect_downloaded_file(full_path)
+            if alert:
+                alerts.append(alert)
+        if alerts:
+            with self._lock:
+                self._pending.extend(alerts)
+
+    def scan(self) -> list[DownloadAlert]:
+        if self.use_realtime_events and os.path.isdir(self.download_dir):
+            with self._lock:
+                if self._watcher is None:
+                    self._watcher = _WinDirWatcher(self.download_dir, self._on_events)
+                    self._watcher.start()
+                if self._pending:
+                    out = list(self._pending)
+                    self._pending.clear()
+                    return out
+        return []

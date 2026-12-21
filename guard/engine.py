@@ -17,6 +17,7 @@ from .monitors import (
 from .rules import RuleEngine
 from .security_monitors import (
     CanaryDecoyManager,
+    DownloadGuardMonitor,
     ProcessIoTracker,
     SensitiveFolderMonitor,
     StartupPersistenceMonitor,
@@ -42,6 +43,7 @@ class GuardEngine:
         self.usb_monitor = UsbStorageMonitor(use_realtime_events=True)
         self.sysmon_monitor = SysmonMonitor()
         self.canary_manager = CanaryDecoyManager()
+        self.download_monitor = DownloadGuardMonitor(use_realtime_events=True)
         self.notifier = AlertNotifier(cooldown_sec=25.0)
 
         self._stop_event = threading.Event()
@@ -122,6 +124,7 @@ class GuardEngine:
         self._stop_event.set()
         self.folder_monitor.stop()
         self.usb_monitor.stop()
+        self.download_monitor.stop()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=3.0)
 
@@ -144,7 +147,7 @@ class GuardEngine:
             for e in recent_events
             if (now - float(e.get("ts") or 0)) <= 60.0
             and e["severity"] == "alert"
-            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary", "exposed_port")
+            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary", "exposed_port", "download")
         ][:5]
 
         with self._state_lock:
@@ -489,6 +492,25 @@ class GuardEngine:
                     )
                     self._wake_widget_on_alert()
         self._prev_exposed_keys = curr_exposed_keys
+
+        # 3-f) Downloads 폴더 실시간 보안 스캔 (크롬·웨일·엣지 직접 다운로드 파일 즉시 점검)
+        if settings.get("monitor_downloads", "1") == "1":
+            for da in self.download_monitor.scan():
+                self.storage.add_event(
+                    category="download",
+                    severity=da.severity,
+                    process_name="DownloadGuard",
+                    process_path=da.file_path,
+                    target=da.file_name,
+                    detail=da.detail,
+                )
+                if toast_on and da.severity == "alert":
+                    self.notifier.notify(
+                        f"download:{da.kind}:{da.file_name}",
+                        "[보안 경고] 위험 다운로드 파일 감지!",
+                        da.detail,
+                    )
+                    self._wake_widget_on_alert()
 
         if self._scan_tick == 1 or self._scan_tick % 3 == 0:
             if settings.get("monitor_startup", "1") == "1":

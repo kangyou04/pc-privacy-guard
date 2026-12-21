@@ -133,6 +133,7 @@ class GuardStorage:
                 "usb_approved_reason": "",
                 "alert_center_popup": "0",
                 "canary_enabled": "1",
+                "monitor_downloads": "1",
             }
             for k, v in defaults.items():
                 conn.execute(
@@ -169,6 +170,7 @@ class GuardStorage:
         "language",
         "alert_center_popup",
         "canary_enabled",
+        "monitor_downloads",
     }
     INTERNAL_SETTING_KEYS = {
         "usb_admin_pin_hash",
