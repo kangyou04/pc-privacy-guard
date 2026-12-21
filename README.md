@@ -102,3 +102,29 @@ python -m unittest discover -s tests -v
 
 - **Free to use** for personal computers and internal company/organizational security monitoring.
 - **Strictly prohibited** without prior written permission: selling, reselling, paid distribution, subscriptions/paywalls, adware bundling, or packaging this software (or derivative versions) into a commercial product or paid service.
+
+
+---
+
+## Standalone AI Agent Security Skill (`SKILL.md` Only — Win / macOS / Linux)
+
+Don't need the Windows desktop app, and only want the **AI coding agent preflight security skill**?  
+You can use **`external-repo-preflight-audit` (v3)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
+
+- **Direct file in this repo:** [`skills/external-repo-preflight-audit/SKILL.md`](skills/external-repo-preflight-audit/SKILL.md)
+- **Dedicated standalone repo:** https://github.com/kangyou04/ai-preflight-audit-skill
+
+### What It Guards Before Cloning / Downloading
+- **Stage 0 (GitHub Zero-Byte Preflight):** Checks remote repo file tree via `gh api` before cloning a single byte, and enforces safe clone flags (`-c core.hooksPath=/dev/null -c core.fsmonitor=false`).
+- **AI Hooks, MCP & Prompt Injection:** Audits `.github/`, `.claude/`, `.gemini/`, `.cursor/`, `.codex/`, `.agents/`, `.vscode/tasks.json`, `.git/config`, `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `README.md`, invisible Unicode, affiliate links, and webhook exfiltration (`AI Hulud`, `skills.sh` / `surge.sh`).
+- **Source Code & Dependencies:** Scans `.py`/`.js`/`.ts`/`.ps1` for credential/wallet theft paths, obfuscation, and unofficial URL dependencies (`npm install --ignore-scripts`).
+- **Hugging Face (`HF 0`):** Inspects Hub API metadata before downloading weights to flag Pickle RCE (`.pt`/`.pth`/`.ckpt`/`.bin`/`.pkl`, preferring `.safetensors`/`.gguf`), custom `.py`, `auto_map` (`trust_remote_code=True`), and `chat_template` Jinja2 SSTI.
+
+### Where to Copy `SKILL.md`
+| AI Tool | Destination Path |
+| :--- | :--- |
+| **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
+| **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
+| **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
+| **Cursor** | `<your-project>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Gemini CLI** | `~/.gemini/skills/external-repo-preflight-audit/SKILL.md` |

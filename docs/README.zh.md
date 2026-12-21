@@ -70,3 +70,21 @@
 
 - **免费使用**：个人电脑以及企业/组织内部自用的安全监控均可免费下载与使用。
 - **禁止未经授权的变现与转售**：未经原作者（`kangyou04`）事先书面许可，严禁将本软件（或其修改衍生版本）用于**出售、转售、付费下载、订阅收费、捆绑广告软件，或打包进商业产品/付费服务中进行盈利**。
+
+
+---
+
+## 单独使用 AI 编程代理安全预检技能（仅 `SKILL.md` · Win / macOS / Linux）
+
+如果您不需要 Windows 桌面程序，只想在 **Antigravity / Claude Code / Codex / Cursor** 中使用下载前安全预检技能，只需复制单个 `SKILL.md` 文件即可：
+
+- **本仓库内路径:** [`skills/external-repo-preflight-audit/SKILL.md`](../skills/external-repo-preflight-audit/SKILL.md)
+- **技能独立仓库:** https://github.com/kangyou04/ai-preflight-audit-skill
+- **覆盖范围:** 克隆前 `gh api` 零字节远程文件树检查、AI 钩子/MCP/不可见 Unicode/恶意下拉器(`surge.sh`, `irm|iex`)、源码混淆与凭据窃取特征、Hugging Face Pickle RCE/`auto_map`/`chat_template` SSTI 预检。
+
+| AI 工具 | 放置路径 |
+| :--- | :--- |
+| **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
+| **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
+| **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
+| **Cursor** | `<项目目录>/.cursor/rules/external-repo-preflight-audit.md` |

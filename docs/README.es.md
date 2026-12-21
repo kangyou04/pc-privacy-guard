@@ -70,3 +70,21 @@
 
 - **Uso gratuito permitido**: gratis para uso personal y uso interno dentro de empresas u organizaciones para proteger sus propios equipos.
 - **Estrictamente prohibido sin permiso previo por escrito**: vender, revender, cobrar por descargas o suscripciones, distribuir con adware o empaquetar este software (o versiones derivadas) dentro de un producto comercial o servicio de pago.
+
+
+---
+
+## Usar Solo la Skill de Seguridad para Agentes IA (`SKILL.md` · Win / macOS / Linux)
+
+Si no necesitas la app de Windows y solo quieres la **skill de auditoría previa** para tu agente IA, copia únicamente `SKILL.md`:
+
+- **En este repositorio:** [`skills/external-repo-preflight-audit/SKILL.md`](../skills/external-repo-preflight-audit/SKILL.md)
+- **Repositorio dedicado:** https://github.com/kangyou04/ai-preflight-audit-skill
+- **Qué verifica:** árbol remoto en GitHub antes de clonar (`gh api`), hooks de IA/MCP/Unicode oculto/droppers (`surge.sh`, `irm|iex`), ofuscación y robo de credenciales en código fuente, y modelos de Hugging Face (Pickle RCE, `auto_map`, `chat_template` SSTI).
+
+| Herramienta IA | Ruta de destino |
+| :--- | :--- |
+| **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
+| **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
+| **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
+| **Cursor** | `<tu-proyecto>/.cursor/rules/external-repo-preflight-audit.md` |

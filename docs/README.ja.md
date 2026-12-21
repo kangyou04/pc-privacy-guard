@@ -70,3 +70,21 @@
 
 - **無料利用可能**: 個人利用および企業・組織内での自社セキュリティ監視目的での利用は無料です。
 - **無断収益化・再販売の禁止**: 著作権者（`kangyou04`）の事前の書面による許可なく、本ソフトウェア（改変版を含む）の**販売・再販売・有料配信・サブスクリプション課金・アドウェア同梱・商用製品や有料サービスへの組み込みによる収益化**を固く禁じます。
+
+
+---
+
+## AIエージェント用 事前セキュリティスキル単体利用 (`SKILL.md` のみ・Win/macOS/Linux)
+
+Windows アプリ本体が不要で、**AI コーディングツール用の事前監査スキルだけを使いたい方**は、以下から `SKILL.md` 1ファイルだけをコピーして利用できます。
+
+- **本リポジトリ内:** [`skills/external-repo-preflight-audit/SKILL.md`](../skills/external-repo-preflight-audit/SKILL.md)
+- **スキル専用リポジトリ:** https://github.com/kangyou04/ai-preflight-audit-skill
+- **主な検査内容:** GitHub ダウンロード前の `gh api` ファイルツリー確認、AI フック・MCP・`SKILL.md` ドロッパー(`surge.sh`, `irm|iex`, 隠しUnicode)、ソースコード難読化・認証情報窃取、Hugging Face Pickle RCE/`.py`/`auto_map`/`chat_template` SSTI 検査。
+
+| AIツール | 配置先パス |
+| :--- | :--- |
+| **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
+| **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
+| **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
+| **Cursor** | `<project>/.cursor/rules/external-repo-preflight-audit.md` |

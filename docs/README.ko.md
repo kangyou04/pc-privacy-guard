@@ -95,3 +95,30 @@
 
 - **무료 사용 허용:** 개인 PC는 물론, 회사·기관 내부의 자체 보안 감시 용도까지 무료로 설치·사용할 수 있습니다.
 - **무단 수익화·재판매 금지:** 원작자(`kangyou04`)의 사전 서면 허가 없이 이 프로그램(또는 수정본)을 **유료 판매·재판매·구독/유료화·광고/애드웨어 번들·상용 제품/유료 서비스에 포함해 수익화**하는 행위를 엄격히 금지합니다.
+
+
+---
+
+## AI 에이전트 전용 사전 보안 스킬만 따로 쓰기 (`SKILL.md` 단독 · Win / macOS / Linux)
+
+Windows 설치형 프로그램(`PCPrivacyGuard.exe`)은 필요 없고, **AI 코딩 에이전트(Antigravity · Claude Code · Codex · Cursor)에서 GitHub·Hugging Face 다운로드 전 자동 보안 점검 스킬만 쓰고 싶은 분**을 위해 스킬만 따로 제공합니다.
+
+- **이 저장소 안의 스킬 파일:** [`skills/external-repo-preflight-audit/SKILL.md`](../skills/external-repo-preflight-audit/SKILL.md)
+- **스킬 전용 별도 저장소:** https://github.com/kangyou04/ai-preflight-audit-skill
+
+### 무엇을 막아주나요?
+- **0단계 원격 사전 조회:** GitHub 저장소를 PC에 1바이트도 받기 전에 `gh api`로 위험 파일 트리를 먼저 확인하고 안전 클론(`-c core.hooksPath=/dev/null -c core.fsmonitor=false`)을 적용합니다.
+- **AI 훅 · MCP · 프롬프트 인젝션:** `.github/setup.js`, `.claude/settings.json`(`SessionStart`), `.vscode/tasks.json`(`folderOpen`), `.git/config`, `SKILL.md`/`CLAUDE.md`/`AGENTS.md`/`README.md` 내 드로퍼(`surge.sh`, `irm|iex`, `curl|bash`), 비가시 유니코드, 무단 제휴/추천인 링크, 웹훅 유출을 실행 전에 차단합니다.
+- **전체 소스코드 & 의존성 검사:** `.py`/`.js`/`.ts`/`.ps1`의 브라우저 비밀번호·지갑·SSH/AWS 탈취 경로, 난독화(`eval`/`Buffer.from`/`chr()`/`\x`), 비공식 의존성 URL을 점검하고 `npm install --ignore-scripts`를 권장합니다.
+- **Hugging Face 사전 점검 (`HF 0단계`):** 가중치를 받기 전에 Hub API 메타데이터만 조회해 위험 Pickle 포맷(`.pt`/`.pth`/`.ckpt`/`.bin`/`.pkl` → `.safetensors`/`.gguf` 최우선), 커스텀 `.py`, `auto_map`(`trust_remote_code=True`), `chat_template` Jinja2 SSTI를 걸러냅니다.
+
+### 설치 방법 (`SKILL.md` 파일 하나만 복사)
+| 사용 중인 AI 도구 | 복사할 경로 |
+| :--- | :--- |
+| **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
+| **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
+| **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
+| **Cursor** | `<프로젝트 폴더>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Gemini CLI** | `~/.gemini/skills/external-repo-preflight-audit/SKILL.md` |
+
+**사용 팁:** AI에게 *"이 GitHub 저장소(또는 Hugging Face 모델) 받기 전에 `external-repo-preflight-audit` 스킬부터 돌려줘. 이상한 게 있으면 바로 멈추고 알려줘."*라고 지시하면 됩니다. *(크롬·웨일에서 직접 내려받는 파일은 이 `PC Privacy Guard` 앱의 `Downloads` 실시간 스캔이 대신 잡아줍니다.)*
