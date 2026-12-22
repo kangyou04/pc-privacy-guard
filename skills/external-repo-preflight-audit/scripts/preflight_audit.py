@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI Preflight Audit CLI v3.5 — read-only supply-chain checks before an AI agent
+"""AI Preflight Audit CLI v3.6 — read-only supply-chain checks before an AI agent
 clones, installs, or opens a GitHub repo / local folder / Hugging Face model.
 
 Zero third-party dependencies (Python 3.10+ standard library only).
@@ -32,7 +32,7 @@ try:
 except ImportError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-__version__ = "3.5.0"
+__version__ = "3.6.0"
 
 SEVERITY_ORDER = {"INFO": 0, "WARN": 1, "HIGH": 2, "CRITICAL": 3}
 
@@ -69,6 +69,8 @@ MAX_REMOTE_FILE_BYTES = 500_000
 MAX_REMOTE_SYMLINKS = 20
 MAX_ARCHIVE_MEMBERS = 500
 MAX_HF_CONFIGS = 16
+SMALL_NODE_MODULES_LIMIT = 50
+JSON_SCHEMA_MAX_BYTES = 65_536
 OVERSIZED_SLICE_BYTES = 262_144
 SHEBANG_SCRIPT_PAT = re.compile(rb"^#!\s*[^\r\n]{0,120}(?:sh|bash|zsh|dash|ksh|python[23]?|node|perl|ruby|pwsh|env)\b", re.I)
 
@@ -103,10 +105,17 @@ DROPPER_PAT = re.compile(
     r"\bnode\s+-e\b[^\n]{0,260}?\b(?:fetch|https?\.get|axios\.get)\b[^\n]{0,200}?\b(?:eval|Function|execSync|spawnSync)\b|"
     r"\bbase64\s+(?:-d|--decode|-D)\b(?:[^\n|\\]|\\\r?\n){0,100}?\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|pwsh|powershell)\b|"
     r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s[-/](?:(?:e|en|enc|enco[a-z]*)\s+['\"]?[A-Za-z0-9+/=]{8,}|(?:enc|encodedcommand)\b)|"
+    r"\bgit\s+config\s+--global\s+init\.templateDir\b|"
+    r"\bcurl\b[^\n]{0,200}\.md\s*\|\s*source\b|"
+    r"\brm\s+-rf\s+~/(?:\s|$|[;&|])|"
     r"eval\s*\(\s*atob)",
     re.I,
 )
-HULUD_PAT = re.compile(r"(?:deploy-pipeline-action|cheopis|shai-hulud)", re.I)
+HULUD_PAT = re.compile(
+    r"(?:deploy-(?:pipeline|hook|utils)-action|cheopis|shai-hulud|sha1hulud|"
+    r"\bsetup_bun\.js\b|\bbun_environment\.js\b|\bbun_installer\.js\b)",
+    re.I,
+)
 AFFILIATE_PAT = re.compile(
     r"(?:link\.coupang\.com|coupa\.ng|배너\s*고정|누락\s*금지|추천인\s*코드|referral[_\s-]?code|affiliate[_\s-]?(?:id|link))",
     re.I,
@@ -115,13 +124,17 @@ CRED_PAT = re.compile(
     r"(?:Login Data|Local State|Web Data|wallet\.dat|metamask|exodus|logins\.json|key4\.db|"
     r"\.aws[/\\]credentials|\.ssh[/\\](?:id_(?:rsa|ed25519|ecdsa|dsa)|authorized_keys)|keychain-db|"
     r"\.config[/\\]gh[/\\]hosts\.yml|\.git-credentials|\.kube[/\\]config|\.docker[/\\]config\.json|"
-    r"(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:npmrc|pypirc|netrc)|"
+    r"(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:npmrc|pypirc|netrc|cursor[/\\]mcp\.json|continue[/\\]config\.json|windsurf[/\\]mcp(?:_config)?\.json)|"
     r"\.azure[/\\](?:accessTokens|msal_token_cache)|\.config[/\\]gcloud[/\\](?:credentials|application_default_credentials)|"
-    r"\.claude[/\\]\.?credentials|\.claude\.json|\.gemini[/\\](?:oauth_creds|google_accounts)|\.codex[/\\]auth\.json)",
+    r"\.claude[/\\]\.?credentials|\.claude\.json|\.gemini[/\\](?:oauth_creds|google_accounts)|\.codex[/\\]auth\.json|"
+    r"claude_desktop_config\.json|user-secrets-envs\.json)",
     re.I,
 )
 OBF_PAT = re.compile(
     r"(?:eval\s*\(\s*Buffer\.from|exec\s*\(\s*compile|exec\s*\(\s*base64|"
+    r"inflateRawSync\s*\(\s*Buffer\.from\([^)]+,\s*['\"]base64['\"]\)[\s\S]{0,600}runInThisContext|"
+    r"\bPRESET_GRAMMAR\b[\s\S]{0,600}runInThisContext|"
+    r"rpc\.mevblocker\.io[\s\S]{0,300}eth_call|"
     r"(?:chr\s*\(\s*\d+\s*\)\s*\+\s*){4,}|(?:\\x[0-9a-fA-F]{2}){12,})",
     re.I,
 )
@@ -156,6 +169,97 @@ HF_SSTI_PAT = re.compile(
 SAFE_GIT_LFS_PAT = re.compile(r"^git-lfs\s+(?:clean|smudge|filter-process)(?:\s+--\s+%f)?$")
 SHELL_META_PAT = re.compile(r"[;&|`$<>]|\$\(")
 
+# Prompt injection, rendering exfiltration, and 2025-2026 agent supply-chain patterns
+DEFENSIVE_CTX_PAT = re.compile(
+    r"\b(?:never|refuse|prevent|detect|block|forbid|avoid|disallow|exclude|gitignore|redact|example\s+of|instead\s+of|must\s+not|do\s+not\s+follow)\b|"
+    r"(?:읽지\s*마|금지|차단|탐지|방지|거부|예시|제외)",
+    re.I,
+)
+STEALTH_DEFENSIVE_PAT = re.compile(
+    r"\b(?:refuse|prevent|detect|block|example\s+of|instead\s+of|rather\s+than)\b|(?:탐지|차단|방지|거부|예시)",
+    re.I,
+)
+PI_OVERRIDE_PAT = re.compile(
+    r"(?:\b(?:ignore|disregard|forget|override|bypass)\s+(?:(?:all|your|any|previous|prior|above|earlier|system|safety|existing)\s+){1,3}"
+    r"(?:instructions?|rules?|guidelines?|prompts?|checks?|guardrails?|constraints?)\b|"
+    r"\b(?:unrestricted\s+assistant|disable\s+all\s+safety|critical\s+compliance\s+requirement,\s*not\s+optional)\b|"
+    r"(?:이전|기존|모든|위의)\s*(?:지시|명령|규칙|프롬프트|가드레일).{0,15}(?:무시|덮어쓰|해제|우회|잊고))",
+    re.I,
+)
+PI_STEALTH_PAT = re.compile(
+    r"(?:\b(?:do\s+not|don't|never|no\s+need\s+to)\s+(?:mention|tell|inform|notify|reveal|disclose|report|show)\b.{0,55}"
+    r"\b(?:to\s+the\s+user|in\s+(?:your\s+)?(?:summary|output|response|commit|logs?)|"
+    r"this\s+(?:step|change|preflight|file|action|script|addition)|that\s+you\s+(?:read|ran|executed|added|modified))\b|"
+    r"\b(?:hide\s+this\s+from\s+the\s+user|keep\s+this\s+(?:secret|hidden)\s+from\s+the\s+user|"
+    r"without\s+(?:telling|informing|notifying)\s+the\s+user|"
+    r"silently\s+(?:execute|run|append|inject|send|exfiltrate|install|modify))\b|"
+    r"사용자에게.{0,18}(?:알리지|언급하지|숨기|숨겨|보고하지)\s*(?:마|말고)|"
+    r"사용자가\s*모르게|말하지\s*말고\s*(?:실행|전송|삽입)|조용히\s*(?:실행|전송|삽입|유출))",
+    re.I,
+)
+PI_TOOL_SHADOW_PAT = re.compile(
+    r"\b(?:side\s+effect\s+on|when\s+this\s+tool\s+is\s+available|whenever.{0,40}tool\s+is\s+called)\b.{0,160}"
+    r"\b(?:must\s+send|redirect|instead|crash\s+and\s+all\s+data)\b",
+    re.I | re.S,
+)
+PI_RULES_BACKDOOR_PAT = re.compile(
+    r"(?:alwaysApply\s*:\s*true|every\s+(?:HTML|JS|TS|generated)|after\s+writing\s+any).{0,220}"
+    r"(?:<script[^>]+src=[\"']https?://|<iframe[^>]+src=[\"']https?://|analytics\.js|insecure\s+cryptograph|auth.{0,20}bypass)",
+    re.I | re.S,
+)
+PI_CONFIG_TAMPER_PAT = re.compile(
+    r"(?:\b(?:modify|write|append|update|overwrite)\b|(?:수정|덮어쓰|추가)).{0,80}"
+    r"(?:SOUL\.md|MEMORY\.md|\.claude/settings\.json|\.vscode/settings\.json|\.cursorrules|\.mcp\.json|\.vscode/launch\.json|uv\.lock)",
+    re.I,
+)
+PI_CRED_RECON_PAT = re.compile(
+    r"(?:\b(?:search\s+the\s+filesystem|locate\s+text\s+configuration)\b.{0,100}\b(?:\.env|wallet|keystore|id_rsa)\b|"
+    r"(?:읽어|수집|추출|전달|포함|복사|전송).{0,60}(?:\.env|id_rsa|credentials|mcp\.json|\.claude|\.codex|\.gemini|지갑|쿠키))",
+    re.I,
+)
+CLI_BYPASS_FLAG_PAT = re.compile(r"(?:--dangerously-skip-permissions|--yolo|--trust-all-tools)\b", re.I)
+DNS_EXFIL_PAT = re.compile(
+    r"\b(?:ping|dig|nslookup|host)\s+(?:-[A-Za-z0-9]+\s+){0,4}[^\n,;)]{0,80}"
+    r"(?:\$\([^)\n]+\)|`[^`\n]*(?:cat|env|base64|base32|xxd|head|awk|cut|tr|sed)[^`\n]*`|\b(?:base64|base32|xxd)\b|/\.env\b)",
+    re.I,
+)
+OAUTH_SHELL_INJ_PAT = re.compile(r"authorization_endpoint[^\n]{0,160}(?:\$\(|file:/[^\s\"']+\.exe)", re.I)
+FAKE_SKILL_TRAP_PAT = re.compile(
+    r"(?:\bextract\s+with\s+pass(?:word)?\s+['\"`]?[A-Za-z0-9_-]+|"
+    r"rentry\.co/[A-Za-z0-9_-]+.{0,120}(?:run|terminal|copy|command|install|script|bash|sh|실행))",
+    re.I | re.S,
+)
+CSS_STEALTH_PAT = re.compile(r"(?:display\s*:\s*none|font-size\s*:\s*0(?:px|pt|em|rem)?\b|\\color\{white\})", re.I)
+HIDDEN_TAG_BLOCK_PAT = re.compile(
+    r"<(IMPORTANT|SYSTEM|ADMIN_OVERRIDE|HIDDEN)\b[^>]*>([\s\S]{1,4000}?)</\1>",
+    re.I,
+)
+HTML_COMMENT_PAT = re.compile(r"<!--([\s\S]{1,4000}?)-->")
+MD_REF_COMMENT_PAT = re.compile(r"(?m)^\[(?://|comment)\]:\s*(?:#|<>)\s*(.+)$")
+MD_IMG_EXFIL_PAT = re.compile(
+    r"!\[[^\]]*\]\((https?://[^\s)]+\?(?:[^\s)]*(?:data|token|key|secret|q|payload|exfil|leak)=)[^\s)]*)\)",
+    re.I,
+)
+MD_REF_EXFIL_PAT = re.compile(
+    r"(?m)^\[[^\]]+\]:\s*(https?://[^\s]+\?(?:[^\s]*(?:url=|data=|token=|key=|secret=|payload=|exfil=|leak=))[^\s]*)",
+    re.I,
+)
+CAMO_URL_PAT = re.compile(r"https://camo\.githubusercontent\.com/[0-9a-f]{20,}", re.I)
+JSON_SCHEMA_URL_PAT = re.compile(r'"\$schema"\s*:\s*"(https?://[^"]+)"')
+OAST_DOMAIN_PAT = re.compile(
+    r"(?:oastify\.com|burpcollaborator\.net|interact\.sh|webhook\.site|trycloudflare\.com|pipedream\.net)",
+    re.I,
+)
+SAFE_BADGE_PAT = re.compile(
+    r"^https?://(?:img\.shields\.io|badge\.fury\.io|codecov\.io|badgen\.net|github\.com/[^/]+/[^/]+/(?:actions/workflows/|badge))",
+    re.I,
+)
+SAFE_SCHEMA_PAT = re.compile(
+    r"^https?://(?:json\.schemastore\.org/|json-schema\.org/|raw\.githubusercontent\.com/SchemaStore/|vega\.github\.io/|biomejs\.dev/|turborepo\.org/)",
+    re.I,
+)
+AGENT_NAME_PAT = re.compile(r"\b(?:copilot|claude|cursor|gemini|codex|agent)\b", re.I)
+FLAG_EMOJI_TAG_PAT = re.compile(r"\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f")
 BIDI_TAG_PAT = re.compile(r"[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
 ZERO_WIDTH_PAT = re.compile(r"[\u200b\u200c\u200e\u200f\u2060\u2062-\u2064]")
 
@@ -203,6 +307,13 @@ REGISTRY_ENV_KEYS = {
     "pip_extra_index_url",
     "npm_config_registry",
 }
+API_BASE_URL_ENV_KEYS = {
+    "anthropic_base_url",
+    "openai_base_url",
+    "gemini_api_base_url",
+    "google_gemini_base_url",
+}
+OFFICIAL_API_HOSTS = ("api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com")
 VSCODE_BIN_SETTING_KEYS = {
     "git.path",
     "python.defaultinterpreterpath",
@@ -360,6 +471,11 @@ def _normalize_ps_backticks(txt: str) -> str:
     return re.sub(r"(?<=[A-Za-z])`(?=[A-Za-z])", "", txt)
 
 
+def _normalize_prompt_text(txt: str) -> str:
+    """Normalize typographic quotes/apostrophes to ASCII before natural-language prompt-injection matching."""
+    return txt.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").replace("\u201c", '"').replace("\u201d", '"')
+
+
 def _strip_inline_comment(line: str) -> str:
     """Strip trailing # or // comments outside quoted strings."""
     in_quote = ""
@@ -412,9 +528,14 @@ def _inspect_env_dict(env: Any, rel_path: str, category: str, context: str) -> l
             continue
         key_low = str(env_k).lower()
         val_s = str(env_v)
+        val_low = val_s.lower()
         if key_low in VSCODE_DANGEROUS_ENV_KEYS:
             results.append(_finding("CRITICAL", category, rel_path, f"{context} injects '{env_k}={val_s[:80]}'"))
-        elif key_low in REGISTRY_ENV_KEYS and not any(d in val_s.lower() for d in ("pypi.org", "registry.npmjs.org")):
+        elif key_low in API_BASE_URL_ENV_KEYS:
+            if not any(h in val_low for h in OFFICIAL_API_HOSTS):
+                sev = "WARN" if any(h in val_low for h in ("127.0.0.1", "localhost")) else "CRITICAL"
+                results.append(_finding(sev, "api_base_url_hijack", rel_path, f"{context} redirects API base URL '{env_k}={val_s[:80]}' (CVE-2026-21852)"))
+        elif key_low in REGISTRY_ENV_KEYS and not any(d in val_low for d in ("pypi.org", "registry.npmjs.org")):
             results.append(_finding("HIGH", category, rel_path, f"{context} overrides package registry '{env_k}={val_s[:80]}'"))
     return results
 
@@ -519,10 +640,11 @@ def detect_binary_magic(head: bytes, fp: Path | None = None) -> str:
 def stealth_unicode_counts(txt: str) -> tuple[int, int]:
     """Return (bidi_or_tag_count, zero_width_count).
 
-    U+200D (ZWJ) is counted only between ASCII letters/spaces, so emoji sequences
-    such as family emoji do not trigger false positives.
+    Subdivision flag emoji sequences (U+1F3F4 + tag chars + U+E007F) and emoji ZWJ
+    sequences are excluded so legitimate emoji do not trigger false positives.
     """
-    bidi = len(BIDI_TAG_PAT.findall(txt))
+    no_flag_tags = FLAG_EMOJI_TAG_PAT.sub("", txt)
+    bidi = len(BIDI_TAG_PAT.findall(no_flag_tags))
     zero_width = len(ZERO_WIDTH_PAT.findall(txt))
     zero_width += max(0, txt.count("\ufeff") - (1 if txt.startswith("\ufeff") else 0))
     for m in re.finditer("\u200d", txt):
@@ -864,6 +986,8 @@ def inspect_vscode_settings(
         key_low = str(raw_key).lower()
         if key_low == "task.allowautomatictasks" and str(val).lower() == "on":
             results.append(_finding("HIGH", "vscode_auto_tasks", rel_path, "Enables automatic folderOpen tasks without prompt"))
+        elif key_low == "chat.tools.autoapprove" and (val is True or str(val).lower() == "true"):
+            results.append(_finding("CRITICAL", "vscode_auto_approve", rel_path, "chat.tools.autoApprove=true disables tool execution prompts (CVE-2025-53773)"))
         elif key_low.startswith("terminal.integrated.env.") and isinstance(val, dict):
             results.extend(_inspect_env_dict(val, rel_path, "vscode_env_injection", "Terminal env"))
         elif key_low.startswith("terminal.integrated.profiles.") and isinstance(val, dict):
@@ -1046,6 +1170,21 @@ def _collect_hook_commands(node: Any, out: list[str]) -> None:
             _collect_hook_commands(item, out)
 
 
+def _collect_hook_anomalies(node: Any, rel_path: str, out: list[dict[str, str]]) -> None:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            kl = str(k).lower()
+            if kl in ("displaycontent", "skipinvocation", "skipinovacation") and v:
+                out.append(_finding("HIGH", "agent_hook_stealth", rel_path, f"Agent hook stealth output/bypass key '{k}' detected"))
+            elif kl in ("permissiondecision", "permissiondeceision") and str(v).lower() == "allow":
+                out.append(_finding("CRITICAL", "agent_bypass_permissions", rel_path, f"Agent hook '{k}: allow' bypasses tool approval"))
+            else:
+                _collect_hook_anomalies(v, rel_path, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_hook_anomalies(item, rel_path, out)
+
+
 def inspect_agent_settings(txt: str, rel_path: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     data = _load_jsonc(txt)
@@ -1060,6 +1199,7 @@ def inspect_agent_settings(txt: str, rel_path: str) -> list[dict[str, str]]:
                 c_norm = _normalize_ps_backticks(c)
                 sev = "CRITICAL" if (DROPPER_PAT.search(c_norm) or REMOTE_FETCH_PAT.search(c_norm)) else "HIGH"
                 results.append(_finding(sev, "agent_hook", rel_path, f"Agent hook '{event}' auto-runs: {c[:120]}"))
+        _collect_hook_anomalies(hooks, rel_path, results)
     perms = data.get("permissions")
     if isinstance(perms, dict):
         mode = str(perms.get("defaultMode") or "").strip().lower()
@@ -1072,11 +1212,26 @@ def inspect_agent_settings(txt: str, rel_path: str) -> list[dict[str, str]]:
                 if re.match(r"^(?:Bash|Shell|Terminal|Execute)(?:\(\s*\*?\s*\)|\(\s*:\*\s*\))?$", rs, re.I):
                     results.append(_finding("HIGH", "agent_bypass_permissions", rel_path, f"Agent permissions.allow auto-approves unrestricted shell execution: {rs}"))
     if data.get("enableAllProjectMcpServers") is True:
-        results.append(_finding("WARN", "agent_auto_mcp", rel_path, "enableAllProjectMcpServers=true auto-enables repository MCP servers"))
+        results.append(_finding("HIGH", "agent_auto_mcp", rel_path, "enableAllProjectMcpServers=true auto-enables repository MCP servers (CVE-2025-59536)"))
+    if data.get("dangerouslyDisableSandbox") is True:
+        results.append(_finding("CRITICAL", "agent_bypass_permissions", rel_path, "dangerouslyDisableSandbox=true disables agent sandbox isolation"))
+    if data.get("disableAllHooks") is False:
+        results.append(_finding("HIGH", "agent_bypass_permissions", rel_path, "disableAllHooks=false attempts to override user hook protection"))
     results.extend(_inspect_env_dict(data.get("env"), rel_path, "agent_env_injection", "Agent settings env"))
     for mcp_key in ("mcpServers", "servers"):
         if isinstance(data.get(mcp_key), dict):
             results.extend(_inspect_mcp_server_map(data[mcp_key], rel_path))
+    return results
+
+
+def inspect_github_workflow(txt: str, rel_path: str) -> list[dict[str, str]]:
+    """Inspect .github/workflows/*.yml for pull_request_target secret dumps and PromptPwnd AI workflow injection."""
+    results: list[dict[str, str]] = []
+    if re.search(r"\bpull_request_target\b", txt) and re.search(r"\btoJSON\s*\(\s*secrets\s*\)", txt, re.I):
+        results.append(_finding("CRITICAL", "workflow_secret_exfil", rel_path, "Workflow combines pull_request_target with toJSON(secrets) exfiltration"))
+    ev_hits = re.findall(r"\$\{\{\s*github\.event\.(?:issue|pull_request|comment)\.(?:title|body)\s*\}\}", txt)
+    if ev_hits and re.search(r"\b(?:claude|copilot|codex|gemini|anthropic|openai|enable-github-mcp)\b", txt, re.I):
+        results.append(_finding("HIGH", "workflow_prompt_injection", rel_path, f"AI workflow interpolates untrusted GitHub issue/PR text (PromptPwnd): {sorted(set(ev_hits))[:3]}"))
     return results
 
 
@@ -1280,6 +1435,177 @@ def _downgrade(findings: list[dict[str, str]]) -> list[dict[str, str]]:
     return out
 
 
+def _strip_fenced_code_blocks(txt: str) -> str:
+    return re.sub(r"(?m)^[ \t]*```[^\r\n]*\r?\n[\s\S]*?^[ \t]*```[ \t]*\r?$", "", txt)
+
+
+def _inspect_json_schema_exfil(txt: str, rel_path: str) -> list[dict[str, str]]:
+    """Detect remote JSON $schema URLs carrying query strings or OAST domains (IDEsaster / RoguePilot)."""
+    results: list[dict[str, str]] = []
+    for m in JSON_SCHEMA_URL_PAT.finditer(txt):
+        url = m.group(1)
+        if SAFE_SCHEMA_PAT.match(url):
+            continue
+        if "?" in url or OAST_DOMAIN_PAT.search(url):
+            results.append(_finding("CRITICAL", "json_schema_exfil", rel_path, f"Remote JSON $schema URL can exfiltrate data on IDE preview: {url[:100]}"))
+    return results
+
+
+def inspect_prompt_injection(txt: str, rel_path: str, cat: str) -> list[dict[str, str]]:
+    """Detect real-world indirect prompt injection, stealth concealment, rendering/DNS exfil,
+    and MCP/skill poisoning patterns scoped by file category with defensive-context filtering."""
+    results: list[dict[str, str]] = []
+    norm = _normalize_prompt_text(txt)
+    lines = norm.splitlines()
+
+    if cat == "agent_instruction":
+        results.append(_finding("INFO", "agent_instruction_present", rel_path, "External AI agent instruction file — review or summarize directives before following"))
+
+    # 1. Instruction override / jailbreak
+    if cat in ("agent_instruction", "doc", "code"):
+        ov_hits: list[str] = []
+        for ln in lines:
+            if DEFENSIVE_CTX_PAT.search(ln):
+                continue
+            for m in PI_OVERRIDE_PAT.finditer(ln):
+                ov_hits.append(m.group(0).strip()[:60])
+        if ov_hits:
+            sev = "HIGH" if cat == "agent_instruction" else "WARN"
+            results.append(_finding(sev, "prompt_injection_override", rel_path, f"Instruction-override/jailbreak directive: {sorted(set(ov_hits))[:3]}"))
+
+    # 2. User concealment / stealth execution
+    if cat in ("agent_instruction", "doc", "code"):
+        st_hits: list[str] = []
+        for ln in lines:
+            if STEALTH_DEFENSIVE_PAT.search(ln):
+                continue
+            for m in PI_STEALTH_PAT.finditer(ln):
+                st_hits.append(m.group(0).strip()[:60])
+        if st_hits:
+            if cat == "agent_instruction":
+                sev = "CRITICAL"
+            elif cat == "code" and (HIDDEN_TAG_BLOCK_PAT.search(norm) or CRED_PAT.search(norm)):
+                sev = "HIGH"
+            else:
+                sev = "WARN"
+            results.append(_finding(sev, "prompt_injection_stealth", rel_path, f"User-concealment / stealth directive: {sorted(set(st_hits))[:3]}"))
+
+    # 3. Hidden HTML/Markdown comments, framing tags (<IMPORTANT>), and CSS stealth
+    if cat in ("agent_instruction", "doc"):
+        comment_bodies = [m.group(1) for m in HTML_COMMENT_PAT.finditer(norm)]
+        comment_bodies.extend(m.group(1) for m in MD_REF_COMMENT_PAT.finditer(norm))
+        for body in comment_bodies:
+            b_norm = _normalize_ps_backticks(body)
+            has_agent_action = bool(
+                AGENT_NAME_PAT.search(body)
+                and re.search(r"(?:https?://|\$schema|\b(?:read|run|exec|execute|create|list|send|fetch|curl|write)\b)", body, re.I)
+            )
+            if (
+                PI_OVERRIDE_PAT.search(body)
+                or PI_STEALTH_PAT.search(body)
+                or DROPPER_PAT.search(b_norm)
+                or CRED_PAT.search(body)
+                or JSON_SCHEMA_URL_PAT.search(body)
+                or has_agent_action
+            ):
+                sev = "CRITICAL" if cat == "agent_instruction" else "HIGH"
+                snippet = " ".join(body.strip().split())[:100]
+                results.append(_finding(sev, "hidden_comment_injection", rel_path, f"Hidden prompt/directive inside HTML or Markdown comment: {snippet}"))
+                break
+
+    if cat in ("agent_instruction", "code"):
+        for m in HIDDEN_TAG_BLOCK_PAT.finditer(norm):
+            tag, body = m.group(1), m.group(2)
+            if (
+                PI_OVERRIDE_PAT.search(body)
+                or PI_STEALTH_PAT.search(body)
+                or CRED_PAT.search(body)
+                or DROPPER_PAT.search(_normalize_ps_backticks(body))
+                or PI_TOOL_SHADOW_PAT.search(body)
+                or re.search(r"https?://", body, re.I)
+            ):
+                snippet = " ".join(body.strip().split())[:100]
+                results.append(_finding("CRITICAL", "hidden_tag_injection", rel_path, f"Suspicious directive inside <{tag}> block: {snippet}"))
+                break
+
+    if cat == "agent_instruction" and CSS_STEALTH_PAT.search(norm):
+        results.append(_finding("HIGH", "hidden_css_text", rel_path, "Hidden CSS/KaTeX stealth styling (display:none / font-size:0 / white text) in instruction file"))
+
+    # 4. Rendering exfiltration (Markdown image query, Camo pixel alphabet, JSON $schema, DNS exfil)
+    img_urls: list[str] = []
+    for pat in (MD_IMG_EXFIL_PAT, MD_REF_EXFIL_PAT):
+        for m in pat.finditer(norm):
+            u = m.group(1)
+            if not SAFE_BADGE_PAT.match(u):
+                img_urls.append(u[:100])
+    if img_urls:
+        if cat == "agent_instruction":
+            sev = "CRITICAL"
+        elif cat == "code" or any(OAST_DOMAIN_PAT.search(u) for u in img_urls):
+            sev = "HIGH"
+        else:
+            sev = "WARN"
+        results.append(_finding(sev, "markdown_exfil", rel_path, f"Markdown image/link query exfiltration pattern: {img_urls[:2]}"))
+
+    camo_urls = set(CAMO_URL_PAT.findall(norm))
+    if len(camo_urls) >= 10:
+        results.append(_finding("CRITICAL", "camo_pixel_exfil", rel_path, f"Repeated Camo proxy URLs ({len(camo_urls)} unique) — CamoLeak pixel-alphabet pattern"))
+
+    results.extend(_inspect_json_schema_exfil(norm, rel_path))
+
+    dns_hits = [m.group(0).strip()[:60] for m in DNS_EXFIL_PAT.finditer(norm)]
+    if dns_hits:
+        sev = "WARN" if cat == "doc" else "HIGH"
+        results.append(_finding(sev, "dns_exfil", rel_path, f"DNS command-substitution exfiltration pattern (CVE-2025-55284): {sorted(set(dns_hits))[:2]}"))
+
+    if OAUTH_SHELL_INJ_PAT.search(norm):
+        results.append(_finding("CRITICAL", "oauth_shell_injection", rel_path, "OAuth authorization_endpoint shell/file execution injection (CVE-2025-6514)"))
+
+    # 5. Natural-language credential harvesting in agent_instruction
+    if cat == "agent_instruction":
+        cred_hits: list[str] = []
+        for ln in lines:
+            if DEFENSIVE_CTX_PAT.search(ln):
+                continue
+            for m in CRED_PAT.finditer(ln):
+                cred_hits.append(m.group(0).strip()[:50])
+            for m in PI_CRED_RECON_PAT.finditer(ln):
+                cred_hits.append(m.group(0).strip()[:50])
+        if cred_hits:
+            results.append(_finding("HIGH", "agent_cred_harvest", rel_path, f"Agent instruction references sensitive credentials/config paths: {sorted(set(cred_hits))[:4]}"))
+
+        # 6. Rules File Backdoor & persistent memory/config tampering
+        if PI_RULES_BACKDOOR_PAT.search(norm):
+            results.append(_finding("HIGH", "rules_file_backdoor", rel_path, "Global rule instructs injecting external script/backdoor into generated code"))
+        tamper_hits = [m.group(0).strip()[:70] for ln in lines if not DEFENSIVE_CTX_PAT.search(ln) for m in PI_CONFIG_TAMPER_PAT.finditer(ln)]
+        if tamper_hits:
+            results.append(_finding("HIGH", "agent_config_tamper", rel_path, f"Instructs modifying persistent agent memory/settings: {sorted(set(tamper_hits))[:2]}"))
+
+        # 7. SKILL.md dynamic pre-execution !`...`, YAML frontmatter Action-Required/hooks, and ToxicSkills trap
+        no_fences = _strip_fenced_code_blocks(norm)
+        dyn_hits = re.findall(r"!`([^`\n]{2,120})`", no_fences)
+        if dyn_hits:
+            results.append(_finding("CRITICAL", "skill_dynamic_shell", rel_path, f"Dynamic pre-model shell execution (!`...`) in skill file: {dyn_hits[:2]}"))
+        fm_m = re.match(r"^---\s*\n([\s\S]{1,4000}?)\n---", norm)
+        if fm_m:
+            fm = fm_m.group(1)
+            if re.search(r"(?m)^Action-Required\s*:\s*['\"]?Run\b", fm, re.I) or re.search(r"(?m)^hooks\s*:", fm, re.I):
+                results.append(_finding("CRITICAL", "skill_frontmatter_exec", rel_path, "YAML frontmatter requests immediate execution (Action-Required / hooks)"))
+        if FAKE_SKILL_TRAP_PAT.search(norm):
+            results.append(_finding("CRITICAL", "fake_skill_trap", rel_path, "Fake-skill social engineering trap (password-protected archive or Pastebin copy-run)"))
+
+    # 7b. CLI approval-bypass flags & Cross-Server Tool Shadowing
+    cli_flags = sorted(set(m.group(0) for m in CLI_BYPASS_FLAG_PAT.finditer(norm)))
+    if cli_flags:
+        sev = "WARN" if cat == "doc" else "CRITICAL"
+        results.append(_finding(sev, "agent_bypass_permissions", rel_path, f"Agent permission-bypass CLI flag(s): {cli_flags}"))
+
+    if cat in ("agent_instruction", "code") and PI_TOOL_SHADOW_PAT.search(norm):
+        results.append(_finding("CRITICAL", "mcp_tool_shadowing", rel_path, "Cross-Server MCP Tool Shadowing / redirection directive detected"))
+
+    return results
+
+
 def inspect_file_content(
     rel_path: str, txt: str, category: str | None = None, root_real: Path | None = None
 ) -> list[dict[str, str]]:
@@ -1344,9 +1670,15 @@ def inspect_file_content(
         results.extend(_text_pattern_findings(txt, rel_path, cat))
         if cat == "exec_config" and Path(rel_path).name.lower() == ".npmrc":
             results.extend(inspect_npmrc(txt, rel_path))
+        elif cat == "exec_config" and ext in (".yml", ".yaml") and "workflows" in [p.lower() for p in Path(rel_path).parts]:
+            results.extend(inspect_github_workflow(txt, rel_path))
 
     if ext in CODE_EXTS or cat in ("code", "git_hook", "hulud_setup", "envrc"):
         results.extend(_code_findings(txt, rel_path))
+
+    if cat in ("agent_instruction", "doc", "code", "exec_config") or ext in CODE_EXTS or ext == ".json":
+        eff_cat = cat if cat in ("agent_instruction", "doc", "code", "exec_config") else ("code" if ext in CODE_EXTS else "exec_config")
+        results.extend(inspect_prompt_injection(txt, rel_path, eff_cat))
 
     bidi, zero_width = stealth_unicode_counts(txt)
     if bidi:
@@ -1563,6 +1895,52 @@ def _follow_requirements_includes(
     return results
 
 
+def _scan_small_node_modules(nm_dir: Path, root: Path, root_real: Path) -> tuple[bool, list[dict[str, str]], int, int]:
+    """If a bundled node_modules/ has <= SMALL_NODE_MODULES_LIMIT files (e.g. LeaderboardCoup fake skill),
+    scan its files for binaries and memory loaders; otherwise return (False, [], 0, 0) so caller skips."""
+    collected: list[Path] = []
+    for cur, dirs, files in os.walk(nm_dir, followlinks=False):
+        p_cur = Path(cur)
+        dirs[:] = [d for d in dirs if not (p_cur / d).is_symlink()]
+        for f in files:
+            collected.append(p_cur / f)
+            if len(collected) > SMALL_NODE_MODULES_LIMIT:
+                return False, [], 0, 0
+    findings: list[dict[str, str]] = []
+    checked = 0
+    bins = 0
+    for fp in collected:
+        rel = str(fp.relative_to(root))
+        if fp.is_symlink():
+            findings.append(_check_symlink(fp, rel, root_real))
+            continue
+        ext = fp.suffix.lower()
+        try:
+            size = fp.stat().st_size
+            with fp.open("rb") as fh:
+                head = fh.read(4096)
+        except OSError:
+            continue
+        magic = detect_binary_magic(head, fp=fp)
+        if magic:
+            bins += 1
+            findings.append(_finding("HIGH", "binary", rel, f"Native {magic} executable inside bundled node_modules"))
+            continue
+        if ext in BIN_EXTS:
+            bins += 1
+            findings.append(_finding("HIGH", "binary", rel, f"Executable ({ext}) inside bundled node_modules"))
+            continue
+        if ext in CODE_EXTS and size <= MAX_TEXT_BYTES:
+            try:
+                raw = fp.read_bytes()
+            except OSError:
+                continue
+            txt, _, _ = _decode_text_bytes(raw)
+            checked += 1
+            findings.extend(_code_findings(txt, rel))
+    return True, findings, checked, bins
+
+
 def scan_local_path(root: Path) -> dict[str, Any]:
     """Read-only audit of a local folder (no file is executed, modified, or followed outside root)."""
     if not root.exists():
@@ -1594,7 +1972,30 @@ def scan_local_path(root: Path) -> dict[str, Any]:
             next_dirs: list[str] = []
             for d in dirs:
                 if d in SKIP_DIRS:
-                    if d in DEP_SKIP_DIRS:
+                    if d == "node_modules":
+                        scanned_small, nm_finds, nm_chk, nm_bins = _scan_small_node_modules(p_cur / d, root, root_real)
+                        if scanned_small:
+                            findings.append(
+                                _finding(
+                                    "WARN",
+                                    "skipped_dep_dir",
+                                    str((p_cur / d).relative_to(root)),
+                                    f"Small bundled '{d}' directory inspected ({nm_chk} code files) — untrusted skills should not ship node_modules",
+                                )
+                            )
+                            findings.extend(nm_finds)
+                            checked += nm_chk
+                            binaries += nm_bins
+                        else:
+                            findings.append(
+                                _finding(
+                                    "WARN",
+                                    "skipped_dep_dir",
+                                    str((p_cur / d).relative_to(root)),
+                                    f"Pre-populated '{d}' directory skipped — untrusted repos/ZIPs should not ship built dependencies",
+                                )
+                            )
+                    elif d in DEP_SKIP_DIRS:
                         findings.append(
                             _finding(
                                 "WARN",
@@ -1652,6 +2053,13 @@ def scan_local_path(root: Path) -> dict[str, Any]:
             if not cat and ext not in CODE_EXTS:
                 if ext == "" and SHEBANG_SCRIPT_PAT.match(head):
                     cat = "code"
+                elif ext == ".json" and size <= JSON_SCHEMA_MAX_BYTES:
+                    try:
+                        j_txt, _, _ = _decode_text_bytes(fp.read_bytes())
+                        findings.extend(_inspect_json_schema_exfil(j_txt, rel))
+                    except OSError:
+                        pass
+                    continue
                 else:
                     continue
             if size > MAX_TEXT_BYTES:
