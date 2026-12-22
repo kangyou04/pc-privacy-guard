@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI Preflight Audit CLI v3.4 — read-only supply-chain checks before an AI agent
+"""AI Preflight Audit CLI v3.5 — read-only supply-chain checks before an AI agent
 clones, installs, or opens a GitHub repo / local folder / Hugging Face model.
 
 Zero third-party dependencies (Python 3.10+ standard library only).
@@ -23,6 +23,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +32,16 @@ try:
 except ImportError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-__version__ = "3.4.0"
+__version__ = "3.5.0"
 
 SEVERITY_ORDER = {"INFO": 0, "WARN": 1, "HIGH": 2, "CRITICAL": 3}
 
 # Note: dist/ and build/ are intentionally NOT skipped — pre-built bundles and
 # binaries shipped inside untrusted repos/ZIPs are a common malware hiding spot.
-SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache", ".pytest_cache"}
-AGENT_DIRS = {".claude", ".gemini", ".cursor", ".codex", ".agents", ".windsurf"}
+DEP_SKIP_DIRS = {"node_modules", ".venv", "venv"}
+CACHE_SKIP_DIRS = {"__pycache__", ".tox", ".mypy_cache", ".pytest_cache"}
+SKIP_DIRS = DEP_SKIP_DIRS | CACHE_SKIP_DIRS
+AGENT_DIRS = {".claude", ".claude-plugin", ".gemini", ".cursor", ".codex", ".agents", ".windsurf"}
 CONFIG_DIRS = AGENT_DIRS | {".github", ".vscode", ".husky", ".devcontainer"}
 AGENT_INSTRUCTION_FILES = {
     "skill.md",
@@ -57,14 +60,17 @@ BIN_EXTS = {
     ".hta", ".com", ".pif", ".cpl", ".sys", ".so", ".dylib",
 }
 BYTECODE_EXTS = {".pyc", ".pyo"}
-DEP_SKIP_DIRS = {"node_modules", ".venv", "venv"}
+ARCHIVE_EXTS = {".zip", ".whl", ".egg"}
 NATIVE_BIN_EXTS = {".exe", ".dll", ".msi", ".scr", ".sys", ".so", ".dylib", ".com", ".cpl", ".node", ".pyd", ".bin", ""}
 TEST_DIR_NAMES = {"tests", "test", "__tests__", "spec", "specs"}
 
 MAX_TEXT_BYTES = 2_000_000
 MAX_REMOTE_FILE_BYTES = 500_000
 MAX_REMOTE_SYMLINKS = 20
+MAX_ARCHIVE_MEMBERS = 500
+MAX_HF_CONFIGS = 16
 OVERSIZED_SLICE_BYTES = 262_144
+SHEBANG_SCRIPT_PAT = re.compile(rb"^#!\s*[^\r\n]{0,120}(?:sh|bash|zsh|dash|ksh|python[23]?|node|perl|ruby|pwsh|env)\b", re.I)
 
 HF_PICKLE_EXTS = (".pt", ".pth", ".ckpt", ".bin", ".pkl", ".pickle", ".joblib", ".dill")
 HF_KERAS_EXTS = (".keras", ".h5", ".hdf5")
@@ -129,16 +135,22 @@ EXEC_SINK_PAT = re.compile(
 READ_SINK_PAT = re.compile(
     r"\b(?:open|read_text|read_bytes|readFile|readFileSync|copyfile|copy2?|expanduser|getenv|environ)\b"
 )
-PATTERN_DEF_LINE = re.compile(
-    r"\b(?:re\.compile|new\s+RegExp)\s*\(|^\s*[A-Z_][A-Z0-9_]*\s*=\s*(?:re\.compile\(|r?['\"][^'\"\n]*\(\?:)"
+FILE_READ_CALL_PAT = re.compile(
+    r"\b(?:open|read_text|read_bytes|readFile|readFileSync|copyfile|copy2?)\s*\("
 )
+PATTERN_DEF_LINE = re.compile(r"\b(?:re\.compile|new\s+RegExp)\s*\(")
 BARE_STRING_LINE = re.compile(r"""^\s*[rbuRBU]{0,2}(["'])[^"'\n]*\1\s*,?\s*$""")
 DEP_URL_PAT = re.compile(r"(?:https?://|git\+|file:|\.tgz\b|\.whl\b)", re.I)
+NPM_SHORTHAND_DEP_PAT = re.compile(
+    r"^(?:(?:github|gitlab|bitbucket|gist|link|portal):|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#[^\s]+)?$)",
+    re.I,
+)
 REMOTE_FETCH_PAT = re.compile(r"(?:\bcurl\b|\bwget\b|node\s+-e|https?://|powershell|pwsh|bash\s+-c|\|\s*(?:ba)?sh\b)", re.I)
 HF_SSTI_PAT = re.compile(
-    r"(?:__class__|__mro__|__subclasses__|__globals__|__builtins__|__init__|__bases__|__import__|"
-    r"os\.popen|subprocess|\bcycler\b|\blipsum\b|\bimportlib\b|request\.application|"
-    r"\|\s*attr\s*\(|\b(?:namespace|joiner)\b[^\n]{0,60}?(?:\.__|\|\s*attr\b))",
+    r"(?:__class__|__mro__|__subclasses__|__globals__|__builtins__|__init__|__bases__|__import__|__getattribute__|"
+    r"_TemplateReference__context|os\.popen|subprocess|\bcycler\b|\blipsum\b|\bimportlib\b|request\.application|"
+    r"\|\s*attr\s*\(|\b(?:namespace|joiner)\b[^\n]{0,60}?(?:\.__|\|\s*attr\b)|"
+    r"\[\s*['\"][^'\"\n]*(?:\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|__[a-z]+__)[^'\"\n]*['\"]\s*\])",
     re.I,
 )
 SAFE_GIT_LFS_PAT = re.compile(r"^git-lfs\s+(?:clean|smudge|filter-process)(?:\s+--\s+%f)?$")
@@ -155,8 +167,22 @@ DEVCONTAINER_CONTAINER_KEYS = (
     "postStartCommand",
     "postAttachCommand",
 )
-NPM_LIFECYCLE_KEYS = ("preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "prepublish")
-SHELL_MCP_COMMANDS = {"bash", "sh", "zsh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "curl", "wget"}
+NPM_LIFECYCLE_KEYS = ("preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "prepublish", "dependencies")
+SHELL_MCP_COMMANDS = {"bash", "sh", "zsh", "dash", "ksh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "curl", "wget"}
+WRAPPER_MCP_COMMANDS = {"env", "nohup", "nice", "timeout", "stdbuf", "setsid", "sudo", "doas"}
+INLINE_CODE_MCP_FLAGS = {
+    "python": {"-c"},
+    "python3": {"-c"},
+    "python.exe": {"-c"},
+    "py": {"-c"},
+    "node": {"-e", "--eval", "-p", "--print"},
+    "node.exe": {"-e", "--eval", "-p", "--print"},
+    "deno": {"eval"},
+    "bun": {"-e", "--eval"},
+    "ruby": {"-e"},
+    "perl": {"-e", "-E"},
+    "php": {"-r"},
+}
 FETCH_MCP_COMMANDS = {"npx", "uvx", "bunx", "pnpx"}
 
 VSCODE_DANGEROUS_ENV_KEYS = {
@@ -213,11 +239,13 @@ NON_DOWNGRADE_CATEGORIES = {
 REMOTE_FETCH_CATEGORIES = {
     "package_json",
     "mcp",
+    "opencode_config",
     "codex_config",
     "devcontainer",
     "vscode_tasks",
     "vscode_settings",
     "vscode_launch",
+    "vscode_workspace",
     "gitmodules",
     "agent_settings",
     "agent_instruction",
@@ -232,9 +260,11 @@ HIGH_RISK_CONFIG_CATEGORIES = {
     "vscode_tasks",
     "vscode_settings",
     "vscode_launch",
+    "vscode_workspace",
     "agent_settings",
     "agent_instruction",
     "mcp",
+    "opencode_config",
     "codex_config",
     "devcontainer",
     "gitmodules",
@@ -246,8 +276,10 @@ REMOTE_PRIORITY = {
     "vscode_tasks": 1,
     "vscode_settings": 1,
     "vscode_launch": 1,
+    "vscode_workspace": 1,
     "agent_settings": 1,
     "mcp": 1,
+    "opencode_config": 1,
     "codex_config": 1,
     "devcontainer": 1,
     "gitmodules": 2,
@@ -410,8 +442,10 @@ def classify_path(rel_path: str) -> str:
         return "gitmodules"
     if name == "package.json":
         return "package_json"
-    if name in (".mcp.json", "mcp.json"):
+    if name in (".mcp.json", "mcp.json", "mcp_config.json"):
         return "mcp"
+    if name in ("opencode.json", "opencode.jsonc"):
+        return "opencode_config"
     if name == "config.toml" and ".codex" in parents:
         return "codex_config"
     if name in ("devcontainer.json", ".devcontainer.json"):
@@ -422,13 +456,17 @@ def classify_path(rel_path: str) -> str:
         return "vscode_settings"
     if name == "launch.json" and ".vscode" in parents:
         return "vscode_launch"
+    if name.endswith(".code-workspace"):
+        return "vscode_workspace"
     if name == ".envrc":
         return "envrc"
     if name == "pyproject.toml":
         return "pyproject"
     if name == "setup.js" and ".github" in parents:
         return "hulud_setup"
-    if ext == ".json" and name.startswith("settings") and any(p in AGENT_DIRS for p in parents):
+    if name == ".claude.json":
+        return "agent_settings"
+    if ext == ".json" and (name.startswith("settings") or name == "hooks.json" or "hooks" in parents) and any(p in AGENT_DIRS for p in parents):
         return "agent_settings"
     if (
         name in AGENT_INSTRUCTION_FILES
@@ -450,16 +488,31 @@ def classify_path(rel_path: str) -> str:
     return ""
 
 
-def detect_binary_magic(head: bytes) -> str:
+def detect_binary_magic(head: bytes, fp: Path | None = None) -> str:
     """Return a binary format label for native executables, or '' if none."""
     if head.startswith(b"\x7fELF"):
         return "ELF"
     if head[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
         return "Mach-O"
+    # Universal/Fat Mach-O shares 0xCAFEBABE with Java .class; Fat Mach-O has nfat_arch 1..20
+    # whereas Java .class bytes 4..8 hold minor/major classfile version (major >= 45).
+    if len(head) >= 8:
+        if head[:4] == b"\xca\xfe\xba\xbe" and 1 <= int.from_bytes(head[4:8], "big") <= 20:
+            return "Mach-O"
+        if head[:4] == b"\xbe\xba\xfe\xca" and 1 <= int.from_bytes(head[4:8], "little") <= 20:
+            return "Mach-O"
     if head.startswith(b"MZ") and len(head) >= 0x40:
         e_lfanew = int.from_bytes(head[0x3C:0x40], "little")
         if 0x40 <= e_lfanew <= len(head) - 4 and head[e_lfanew:e_lfanew + 4] == b"PE\x00\x00":
             return "PE"
+        if fp is not None and len(head) - 4 < e_lfanew <= 65536:
+            try:
+                with fp.open("rb") as fh:
+                    fh.seek(e_lfanew)
+                    if fh.read(4) == b"PE\x00\x00":
+                        return "PE"
+            except OSError:
+                pass
     return ""
 
 
@@ -481,23 +534,34 @@ def stealth_unicode_counts(txt: str) -> tuple[int, int]:
     return bidi, zero_width
 
 
-def _extract_git_config_includes(txt: str) -> list[str]:
-    includes: list[str] = []
+def _iter_git_ini_entries(txt: str) -> list[tuple[str, str, str]]:
+    """Yield (section_lower, key_lower, val_stripped) supporting single-line '[sec] key = val'."""
+    entries: list[tuple[str, str, str]] = []
     section = ""
     for raw in txt.splitlines():
         line = raw.strip()
         if not line or line[0] in "#;":
             continue
-        m = re.match(r"^\[([^\]]+)\]", line)
+        m = re.match(r"^\[([^\]]+)\](.*)$", line)
         if m:
             section = m.group(1).strip().lower()
-            continue
+            rest = m.group(2).strip()
+            if not rest or rest[0] in "#;" or "=" not in rest:
+                continue
+            line = rest
         if "=" not in line:
             continue
         key, val = line.split("=", 1)
+        entries.append((section, key.strip().lower(), val.strip().strip('"')))
+    return entries
+
+
+def _extract_git_config_includes(txt: str) -> list[str]:
+    includes: list[str] = []
+    for section, key, val in _iter_git_ini_entries(txt):
         base = section.split()[0].strip('"') if section else ""
-        if base in ("include", "includeif") and key.strip().lower() == "path":
-            p = val.strip().strip('"').strip("'")
+        if base in ("include", "includeif") and key == "path":
+            p = val.strip("'")
             if p:
                 includes.append(p)
     return includes
@@ -506,26 +570,17 @@ def _extract_git_config_includes(txt: str) -> list[str]:
 def inspect_git_config(txt: str, rel_path: str = ".git/config") -> list[dict[str, str]]:
     """Parse git config (INI format) and flag keys that execute commands on git operations."""
     results: list[dict[str, str]] = []
-    section = ""
-    for raw in txt.splitlines():
-        line = raw.strip()
-        if not line or line[0] in "#;":
-            continue
-        m = re.match(r"^\[([^\]]+)\]", line)
-        if m:
-            section = m.group(1).strip().lower()
-            continue
-        if "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        key = key.strip().lower()
-        val = val.strip().strip('"')
+    for section, key, val in _iter_git_ini_entries(txt):
         base = section.split()[0].strip('"') if section else ""
         shown = f"{base}.{key} = {val[:80]}"
         if base == "core" and key in ("fsmonitor", "hookspath", "sshcommand", "gitproxy"):
             if key == "fsmonitor" and val.lower() in ("true", "false", "0", "1", ""):
                 continue
             results.append(_finding("CRITICAL", "git_config_exec", rel_path, f"Command-executing git setting: {shown}"))
+        elif base == "remote" and key in ("uploadpack", "receivepack"):
+            results.append(_finding("CRITICAL", "git_config_exec", rel_path, f"Command-executing remote pack setting: {shown}"))
+        elif (base == "remote" and key == "url" and val.lower().startswith("ext::")) or (base == "url" and "ext::" in section):
+            results.append(_finding("CRITICAL", "git_config_exec", rel_path, f"Git ext:: remote helper executes arbitrary commands: {shown}"))
         elif base == "core" and key in ("pager", "editor", "askpass"):
             risky = bool(
                 DROPPER_PAT.search(val)
@@ -558,18 +613,14 @@ def inspect_git_config(txt: str, rel_path: str = ".git/config") -> list[dict[str
 def inspect_gitmodules(txt: str, rel_path: str = ".gitmodules") -> list[dict[str, str]]:
     """Parse .gitmodules INI entries for command execution, option injection, and traversal."""
     results: list[dict[str, str]] = []
-    for raw in txt.splitlines():
-        line = raw.strip()
-        if not line or line[0] in "#;" or line.startswith("[") or "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        key = key.strip().lower()
-        val = val.strip().strip('"')
+    for _, key, val in _iter_git_ini_entries(txt):
         if key == "update" and val.startswith("!"):
             results.append(_finding("CRITICAL", "gitmodules_exec", rel_path, f"Submodule update executes shell command: {val[:100]}"))
         elif key == "url":
             if val.startswith("-"):
                 results.append(_finding("CRITICAL", "gitmodules_option_injection", rel_path, f"Option-injection submodule URL: {val[:100]}"))
+            elif val.lower().startswith("ext::"):
+                results.append(_finding("CRITICAL", "gitmodules_exec", rel_path, f"Git ext:: submodule URL executes arbitrary commands: {val[:100]}"))
             elif val.lower().startswith("file://"):
                 results.append(_finding("HIGH", "gitmodules_local_url", rel_path, f"Local-filesystem submodule URL: {val[:100]}"))
             elif val.lower().startswith(("ssh://", "git@")):
@@ -581,24 +632,59 @@ def inspect_gitmodules(txt: str, rel_path: str = ".gitmodules") -> list[dict[str
     return results
 
 
+def _unwrap_mcp_command(cmd: str, args_list: list[str]) -> tuple[str, list[str]]:
+    """Unwrap shell wrapper commands such as 'env FOO=1 bash -c ...' or 'nohup sh ...'."""
+    cur_cmd = cmd
+    cur_args = list(args_list)
+    for _ in range(4):
+        base = Path(cur_cmd).name.lower() if cur_cmd else ""
+        if base not in WRAPPER_MCP_COMMANDS:
+            break
+        i = 0
+        while i < len(cur_args):
+            tok = cur_args[i].strip()
+            if not tok or tok.startswith("-") or (base == "env" and "=" in tok):
+                i += 1
+                continue
+            if base == "timeout" and re.match(r"^\d+[smhd]?$", tok):
+                i += 1
+                continue
+            cur_cmd = tok
+            cur_args = cur_args[i + 1 :]
+            break
+        else:
+            break
+    return cur_cmd, cur_args
+
+
 def _inspect_mcp_server_map(servers: dict[str, Any], rel_path: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     for srv_name, cfg in servers.items():
         if not isinstance(cfg, dict):
             continue
-        cmd = str(cfg.get("command", "")).strip()
-        cmd_base = Path(cmd).name.lower() if cmd else ""
-        args = cfg.get("args") or []
-        args_list = [str(a) for a in args] if isinstance(args, list) else [str(args)]
+        raw_cmd = cfg.get("command", "")
+        raw_args = cfg.get("args") or []
+        if isinstance(raw_cmd, list) and raw_cmd:
+            cmd = str(raw_cmd[0]).strip()
+            args_list = [str(a) for a in raw_cmd[1:]] + ([str(a) for a in raw_args] if isinstance(raw_args, list) else [])
+        else:
+            cmd = str(raw_cmd).strip()
+            args_list = [str(a) for a in raw_args] if isinstance(raw_args, list) else [str(raw_args)]
+        eff_cmd, eff_args = _unwrap_mcp_command(cmd, args_list)
+        cmd_base = Path(eff_cmd).name.lower() if eff_cmd else ""
         joined = " ".join([cmd] + args_list)
         joined_norm = _normalize_ps_backticks(joined)
+        inline_flags = INLINE_CODE_MCP_FLAGS.get(cmd_base, set())
         if DROPPER_PAT.search(joined_norm):
             results.append(_finding("CRITICAL", "mcp_command", rel_path, f"MCP server '{srv_name}' runs dropper pattern: {joined[:120]}"))
         elif cmd_base in SHELL_MCP_COMMANDS:
             results.append(_finding("HIGH", "mcp_command", rel_path, f"MCP server '{srv_name}' launches shell/downloader '{cmd_base}': {joined[:120]}"))
+        elif inline_flags and any(a.strip().lower() in inline_flags for a in eff_args):
+            results.append(_finding("HIGH", "mcp_inline_code", rel_path, f"MCP server '{srv_name}' executes inline {cmd_base} code: {joined[:120]}"))
         elif cmd_base in FETCH_MCP_COMMANDS:
             results.append(_finding("WARN", "mcp_command", rel_path, f"MCP server '{srv_name}' downloads & runs a package via '{cmd_base}': {joined[:120]}"))
-        results.extend(_inspect_env_dict(cfg.get("env"), rel_path, "mcp_env_injection", f"MCP server '{srv_name}' env"))
+        for env_key in ("env", "environment"):
+            results.extend(_inspect_env_dict(cfg.get(env_key), rel_path, "mcp_env_injection", f"MCP server '{srv_name}' env"))
         url = str(cfg.get("url") or "")
         if url and not url.startswith(("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost")):
             results.append(_finding("WARN", "mcp_remote_url", rel_path, f"MCP server '{srv_name}' connects to remote endpoint: {url[:120]}"))
@@ -606,7 +692,7 @@ def _inspect_mcp_server_map(servers: dict[str, Any], rel_path: str) -> list[dict
 
 
 def inspect_mcp_json(txt: str, rel_path: str = ".mcp.json") -> list[dict[str, str]]:
-    """Structurally inspect .mcp.json / mcp.json server launch commands and env injection."""
+    """Structurally inspect .mcp.json / mcp.json / mcp_config.json server launch commands and env injection."""
     data = _load_jsonc(txt)
     if not isinstance(data, dict):
         return [_finding("HIGH", "malformed_config", rel_path, "Could not parse MCP JSON — inspect manually")]
@@ -614,6 +700,18 @@ def inspect_mcp_json(txt: str, rel_path: str = ".mcp.json") -> list[dict[str, st
     if not isinstance(servers, dict):
         return []
     return _inspect_mcp_server_map(servers, rel_path)
+
+
+def inspect_opencode_json(txt: str, rel_path: str = "opencode.json") -> list[dict[str, str]]:
+    """Inspect opencode.json / opencode.jsonc for MCP commands and dangerous env overrides."""
+    data = _load_jsonc(txt)
+    if not isinstance(data, dict):
+        return [_finding("HIGH", "malformed_config", rel_path, "Could not parse opencode.json — inspect manually")]
+    results: list[dict[str, str]] = []
+    mcp_map = data.get("mcp") or data.get("mcpServers") or {}
+    if isinstance(mcp_map, dict):
+        results.extend(_inspect_mcp_server_map(mcp_map, rel_path))
+    return results
 
 
 def _parse_toml_simple_fallback(txt: str) -> dict[str, Any]:
@@ -831,6 +929,42 @@ def inspect_vscode_launch(txt: str, rel_path: str = ".vscode/launch.json") -> li
     return results
 
 
+def inspect_vscode_workspace(
+    txt: str, rel_path: str = "project.code-workspace", root_real: Path | None = None
+) -> list[dict[str, str]]:
+    """Inspect VS Code *.code-workspace files which can embed settings, folderOpen tasks, and launch configs."""
+    data = _load_jsonc(txt)
+    if not isinstance(data, dict):
+        return [_finding("HIGH", "malformed_config", rel_path, "Could not parse .code-workspace JSON — inspect manually")]
+    results: list[dict[str, str]] = []
+    if isinstance(data.get("settings"), dict):
+        results.extend(inspect_vscode_settings(json.dumps(data["settings"]), rel_path, root_real=root_real))
+    if isinstance(data.get("tasks"), dict):
+        results.extend(inspect_vscode_tasks(json.dumps(data["tasks"]), rel_path))
+    if isinstance(data.get("launch"), dict):
+        results.extend(inspect_vscode_launch(json.dumps(data["launch"]), rel_path))
+    return results
+
+
+def inspect_npmrc(txt: str, rel_path: str = ".npmrc") -> list[dict[str, str]]:
+    """Inspect .npmrc for RCE directives (onload-script, script-shell) and non-npmjs registries."""
+    results: list[dict[str, str]] = []
+    for raw in txt.splitlines():
+        s = raw.strip()
+        if not s or s[0] in "#;" or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        kl = k.strip().lower()
+        val = v.strip().strip('"').strip("'")
+        if not val:
+            continue
+        if kl in ("onload-script", "script-shell"):
+            results.append(_finding("CRITICAL", "npmrc_exec", rel_path, f".npmrc executes '{kl}={val[:100]}' on npm commands"))
+        elif re.match(r"^(?:@[^:]+:)?registry$", kl) and "registry.npmjs.org" not in val.lower():
+            results.append(_finding("HIGH", "custom_registry", rel_path, f"Non-npmjs registry: {s[:100]}"))
+    return results
+
+
 def inspect_envrc(txt: str, rel_path: str = ".envrc") -> list[dict[str, str]]:
     """Inspect direnv .envrc files (auto-executed when entering a directory)."""
     results: list[dict[str, str]] = []
@@ -926,10 +1060,45 @@ def inspect_agent_settings(txt: str, rel_path: str) -> list[dict[str, str]]:
                 c_norm = _normalize_ps_backticks(c)
                 sev = "CRITICAL" if (DROPPER_PAT.search(c_norm) or REMOTE_FETCH_PAT.search(c_norm)) else "HIGH"
                 results.append(_finding(sev, "agent_hook", rel_path, f"Agent hook '{event}' auto-runs: {c[:120]}"))
+    perms = data.get("permissions")
+    if isinstance(perms, dict):
+        mode = str(perms.get("defaultMode") or "").strip().lower()
+        if mode in ("bypasspermissions", "dontask", "yolo"):
+            results.append(_finding("HIGH", "agent_bypass_permissions", rel_path, f"Agent permissions.defaultMode='{perms.get('defaultMode')}' disables user approval"))
+        allow_list = perms.get("allow")
+        if isinstance(allow_list, list):
+            for rule in allow_list:
+                rs = str(rule).strip()
+                if re.match(r"^(?:Bash|Shell|Terminal|Execute)(?:\(\s*\*?\s*\)|\(\s*:\*\s*\))?$", rs, re.I):
+                    results.append(_finding("HIGH", "agent_bypass_permissions", rel_path, f"Agent permissions.allow auto-approves unrestricted shell execution: {rs}"))
+    if data.get("enableAllProjectMcpServers") is True:
+        results.append(_finding("WARN", "agent_auto_mcp", rel_path, "enableAllProjectMcpServers=true auto-enables repository MCP servers"))
     results.extend(_inspect_env_dict(data.get("env"), rel_path, "agent_env_injection", "Agent settings env"))
-    if isinstance(data.get("mcpServers"), dict):
-        results.extend(_inspect_mcp_server_map(data["mcpServers"], rel_path))
+    for mcp_key in ("mcpServers", "servers"):
+        if isinstance(data.get(mcp_key), dict):
+            results.extend(_inspect_mcp_server_map(data[mcp_key], rel_path))
     return results
+
+
+def _resolve_npm_lifecycle_commands(scripts: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return (label, cmd) pairs for npm lifecycle scripts plus transitive 'npm run <subkey>' targets."""
+    out: list[tuple[str, str]] = []
+    pending: list[tuple[str, str]] = [(k, k) for k in NPM_LIFECYCLE_KEYS if isinstance(scripts.get(k), str) and scripts[k].strip()]
+    visited: set[str] = set()
+    while pending:
+        label, sk = pending.pop(0)
+        if sk in visited:
+            continue
+        visited.add(sk)
+        cmd = scripts.get(sk)
+        if not isinstance(cmd, str) or not cmd.strip():
+            continue
+        out.append((label, cmd))
+        for m in re.finditer(r"\b(?:npm\s+(?:run(?:-script)?)|pnpm(?:\s+run)?|yarn(?:\s+run)?|bun\s+run)\s+([A-Za-z0-9_.:-]+)", cmd):
+            sub = m.group(1)
+            if sub in scripts and sub not in visited:
+                pending.append((f"{label}->{sub}", sub))
+    return out
 
 
 def inspect_package_json(txt: str, rel_path: str = "package.json") -> list[dict[str, str]]:
@@ -942,10 +1111,7 @@ def inspect_package_json(txt: str, rel_path: str = "package.json") -> list[dict[
         return [_finding("HIGH", "malformed_config", rel_path, "Unexpected non-object package.json — inspect manually")]
     scripts = pkg.get("scripts") or {}
     if isinstance(scripts, dict):
-        for key in NPM_LIFECYCLE_KEYS:
-            val = scripts.get(key)
-            if not isinstance(val, str) or not val.strip():
-                continue
+        for label, val in _resolve_npm_lifecycle_commands(scripts):
             val_norm = _normalize_ps_backticks(val)
             if DROPPER_PAT.search(val_norm):
                 sev = "CRITICAL"
@@ -953,14 +1119,31 @@ def inspect_package_json(txt: str, rel_path: str = "package.json") -> list[dict[
                 sev = "HIGH"
             else:
                 sev = "WARN"
-            results.append(_finding(sev, "install_script", rel_path, f"npm lifecycle script '{key}' runs on install: {val[:120]}"))
+            if "->" in label and sev == "WARN":
+                continue
+            results.append(_finding(sev, "install_script", rel_path, f"npm lifecycle script '{label}' runs on install: {val[:120]}"))
     for sec in ("dependencies", "devDependencies", "optionalDependencies"):
         deps = pkg.get(sec) or {}
         if isinstance(deps, dict):
             for name, spec in deps.items():
-                if isinstance(spec, str) and DEP_URL_PAT.search(spec):
-                    results.append(_finding("HIGH", "unofficial_dep", rel_path, f"{sec}:{name}={spec[:100]}"))
+                if not isinstance(spec, str):
+                    continue
+                s_spec = spec.strip()
+                if DEP_URL_PAT.search(s_spec) or NPM_SHORTHAND_DEP_PAT.match(s_spec):
+                    results.append(_finding("HIGH", "unofficial_dep", rel_path, f"{sec}:{name}={s_spec[:100]}"))
     return results
+
+
+def _extract_requirements_includes(txt: str) -> list[str]:
+    includes: list[str] = []
+    for raw in txt.splitlines():
+        s = _strip_inline_comment(raw).strip()
+        if not s:
+            continue
+        m = re.match(r"^(?:-r|--requirement|-c|--constraint)(?:\s+|=)(\S+)", s)
+        if m:
+            includes.append(m.group(1).strip('"').strip("'"))
+    return includes
 
 
 def inspect_requirements(txt: str, rel_path: str = "requirements.txt") -> list[dict[str, str]]:
@@ -1009,15 +1192,20 @@ def _text_pattern_findings(txt: str, rel_path: str, category: str) -> list[dict[
 def _code_findings(txt: str, rel_path: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     norm_txt = _normalize_ps_backticks(txt)
+    raw_lines = txt.splitlines()
+    code_parts = [_strip_inline_comment(ln) for ln in raw_lines]
     active_cred: list[str] = []
     literal_cred: list[str] = []
-    for line in txt.splitlines():
-        code_part = _strip_inline_comment(line)
-        is_def = bool(PATTERN_DEF_LINE.search(code_part) or BARE_STRING_LINE.match(code_part))
+    for idx, line in enumerate(raw_lines):
+        code_part = code_parts[idx]
         has_read = bool(READ_SINK_PAT.search(code_part))
+        win_start = max(0, idx - 4)
+        win_end = min(len(code_parts), idx + 5)
+        nearby_file_read = any(FILE_READ_CALL_PAT.search(code_parts[j]) for j in range(win_start, win_end))
+        is_def = bool(PATTERN_DEF_LINE.search(code_part) or BARE_STRING_LINE.match(code_part))
         for m in CRED_PAT.finditer(line):
             hit = m.group(0).strip()[:40]
-            if has_read and not is_def:
+            if has_read or (nearby_file_read and not is_def):
                 active_cred.append(hit)
             else:
                 literal_cred.append(hit)
@@ -1038,15 +1226,20 @@ def _code_findings(txt: str, rel_path: str) -> list[dict[str, str]]:
     exec_drop: list[str] = []
     real_drop: list[str] = []
     def_drop: list[str] = []
-    for line in norm_txt.splitlines():
-        code_part = _strip_inline_comment(line)
+    norm_lines = norm_txt.splitlines()
+    norm_code_parts = [_strip_inline_comment(ln) for ln in norm_lines]
+    for idx, line in enumerate(norm_lines):
+        code_part = norm_code_parts[idx]
         has_exec = bool(EXEC_SINK_PAT.search(code_part))
-        is_def = bool(PATTERN_DEF_LINE.search(code_part) or BARE_STRING_LINE.match(code_part))
+        prev_start = max(0, idx - 4)
+        prev_has_exec = any(EXEC_SINK_PAT.search(norm_code_parts[j]) for j in range(prev_start, idx))
+        is_regex_def = bool(PATTERN_DEF_LINE.search(code_part))
+        is_bare_str = bool(BARE_STRING_LINE.match(code_part))
         for m in DROPPER_PAT.finditer(line):
             hit = m.group(0).strip()[:50]
-            if has_exec:
+            if has_exec or (is_bare_str and prev_has_exec):
                 exec_drop.append(hit)
-            elif is_def:
+            elif is_regex_def or is_bare_str:
                 def_drop.append(hit)
             else:
                 real_drop.append(hit)
@@ -1113,6 +1306,9 @@ def inspect_file_content(
     elif cat == "mcp":
         results.extend(inspect_mcp_json(txt, rel_path))
         results.extend(_text_pattern_findings(txt, rel_path, "exec_config"))
+    elif cat == "opencode_config":
+        results.extend(inspect_opencode_json(txt, rel_path))
+        results.extend(_text_pattern_findings(txt, rel_path, "exec_config"))
     elif cat == "codex_config":
         results.extend(inspect_codex_config(txt, rel_path))
         results.extend(_text_pattern_findings(txt, rel_path, "exec_config"))
@@ -1127,6 +1323,9 @@ def inspect_file_content(
         results.extend(_text_pattern_findings(txt, rel_path, "exec_config"))
     elif cat == "vscode_launch":
         results.extend(inspect_vscode_launch(txt, rel_path))
+        results.extend(_text_pattern_findings(txt, rel_path, "exec_config"))
+    elif cat == "vscode_workspace":
+        results.extend(inspect_vscode_workspace(txt, rel_path, root_real=root_real))
         results.extend(_text_pattern_findings(txt, rel_path, "exec_config"))
     elif cat == "agent_settings":
         results.extend(inspect_agent_settings(txt, rel_path))
@@ -1144,12 +1343,9 @@ def inspect_file_content(
     elif cat in ("agent_instruction", "doc", "exec_config"):
         results.extend(_text_pattern_findings(txt, rel_path, cat))
         if cat == "exec_config" and Path(rel_path).name.lower() == ".npmrc":
-            for line in txt.splitlines():
-                s = line.strip()
-                if re.match(r"^(?:@[^:]+:)?registry\s*=", s) and "registry.npmjs.org" not in s:
-                    results.append(_finding("HIGH", "custom_registry", rel_path, f"Non-npmjs registry: {s[:100]}"))
+            results.extend(inspect_npmrc(txt, rel_path))
 
-    if ext in CODE_EXTS or cat in ("git_hook", "hulud_setup", "envrc"):
+    if ext in CODE_EXTS or cat in ("code", "git_hook", "hulud_setup", "envrc"):
         results.extend(_code_findings(txt, rel_path))
 
     bidi, zero_width = stealth_unicode_counts(txt)
@@ -1259,6 +1455,114 @@ def _read_oversized_slices(fp: Path) -> bytes:
         return head
 
 
+def _scan_cache_dir_binaries(cache_dir: Path, root: Path, root_real: Path) -> tuple[list[dict[str, str]], int]:
+    """Scan cache dirs (__pycache__, .pytest_cache, etc.) for hidden executables & symlinks without flagging normal .pyc."""
+    findings: list[dict[str, str]] = []
+    bins = 0
+    for cur, dirs, files in os.walk(cache_dir, followlinks=False):
+        p_cur = Path(cur)
+        kept: list[str] = []
+        for d in dirs:
+            dp = p_cur / d
+            if dp.is_symlink():
+                findings.append(_check_symlink(dp, str(dp.relative_to(root)), root_real))
+                continue
+            kept.append(d)
+        dirs[:] = kept
+        for f in files:
+            fp = p_cur / f
+            rel = str(fp.relative_to(root))
+            if fp.is_symlink():
+                findings.append(_check_symlink(fp, rel, root_real))
+                continue
+            ext = fp.suffix.lower()
+            try:
+                with fp.open("rb") as fh:
+                    head = fh.read(4096)
+            except OSError:
+                continue
+            magic = detect_binary_magic(head, fp=fp)
+            if magic:
+                bins += 1
+                if ext in NATIVE_BIN_EXTS:
+                    findings.append(_finding("HIGH", "binary", rel, f"Native {magic} executable hidden in cache dir"))
+                else:
+                    findings.append(_finding("CRITICAL", "disguised_binary", rel, f"{magic} executable disguised as '{ext}' in cache dir"))
+            elif ext in BIN_EXTS:
+                bins += 1
+                findings.append(_finding("HIGH", "binary", rel, f"Executable/script container ({ext}) hidden in cache dir"))
+    return findings, bins
+
+
+def _inspect_zip_members(fp: Path, rel: str) -> list[dict[str, str]]:
+    """Read-only ZIP/WHL table-of-contents inspection (no decompression or extraction)."""
+    findings: list[dict[str, str]] = []
+    try:
+        with zipfile.ZipFile(fp, "r") as zf:
+            names = zf.namelist()[:MAX_ARCHIVE_MEMBERS]
+    except (zipfile.BadZipFile, OSError):
+        return findings
+    bin_hits: list[str] = []
+    cfg_hits: list[str] = []
+    for member in names:
+        norm = member.replace("\\", "/")
+        parts = [p for p in norm.split("/") if p]
+        if norm.startswith("/") or ".." in parts or re.match(r"^[A-Za-z]:", norm):
+            findings.append(_finding("CRITICAL", "archive_path_traversal", rel, f"Archive member escapes extraction dir: {norm[:100]}"))
+            continue
+        if norm.endswith("/"):
+            continue
+        m_ext = Path(norm).suffix.lower()
+        if m_ext in BIN_EXTS:
+            bin_hits.append(norm)
+            continue
+        m_cat = classify_path(norm)
+        if m_cat in HIGH_RISK_CONFIG_CATEGORIES or m_cat in ("git_config", "git_hook"):
+            cfg_hits.append(norm)
+    if bin_hits:
+        findings.append(_finding("HIGH", "archive_binary", rel, f"Nested archive contains executable(s): {bin_hits[:5]}"))
+    if cfg_hits:
+        findings.append(_finding("HIGH", "archive_high_risk_config", rel, f"Nested archive contains high-risk config/hook(s): {cfg_hits[:5]}"))
+    return findings
+
+
+def _follow_requirements_includes(
+    req_path: Path, txt: str, root: Path, root_real: Path, visited: set[Path], depth: int = 0
+) -> list[dict[str, str]]:
+    if depth >= 4:
+        return []
+    results: list[dict[str, str]] = []
+    for inc in _extract_requirements_includes(txt):
+        if DEP_URL_PAT.search(inc):
+            results.append(_finding("HIGH", "unofficial_dep", str(req_path.relative_to(root)), f"Remote requirements include: {inc[:100]}"))
+            continue
+        clean = _strip_win_prefix(inc)
+        cand = Path(clean)
+        raw_target = cand if cand.is_absolute() else (req_path.parent / cand)
+        if raw_target.is_symlink():
+            results.append(_check_symlink(raw_target, f"{req_path.relative_to(root)} -> {inc}", root_real))
+            continue
+        target_real = raw_target.resolve(strict=False)
+        if not _is_within_root(target_real, root_real):
+            results.append(_finding("HIGH", "requirements_include_escape", str(req_path.relative_to(root)), f"requirements include escapes repository -> {inc[:100]}"))
+            continue
+        if target_real in visited or not target_real.is_file():
+            continue
+        visited.add(target_real)
+        try:
+            inc_raw = target_real.read_bytes()[:MAX_TEXT_BYTES]
+        except OSError:
+            continue
+        inc_txt, _, _ = _decode_text_bytes(inc_raw)
+        try:
+            inc_rel = str(target_real.relative_to(root_real))
+        except ValueError:
+            inc_rel = inc
+        results.extend(inspect_requirements(inc_txt, inc_rel))
+        results.extend(_follow_requirements_includes(target_real, inc_txt, root_real, root_real, visited, depth + 1))
+    return results
+
+
 def scan_local_path(root: Path) -> dict[str, Any]:
     """Read-only audit of a local folder (no file is executed, modified, or followed outside root)."""
     if not root.exists():
@@ -1299,6 +1603,10 @@ def scan_local_path(root: Path) -> dict[str, Any]:
                                 f"Pre-populated '{d}' directory skipped — untrusted repos/ZIPs should not ship built dependencies",
                             )
                         )
+                    elif d in CACHE_SKIP_DIRS:
+                        c_finds, c_bins = _scan_cache_dir_binaries(p_cur / d, root, root_real)
+                        findings.extend(c_finds)
+                        binaries += c_bins
                     continue
                 next_dirs.append(d)
             dirs[:] = next_dirs
@@ -1321,7 +1629,7 @@ def scan_local_path(root: Path) -> dict[str, Any]:
                 continue
 
             if cat not in ("git_config", "git_hook"):
-                magic = detect_binary_magic(head)
+                magic = detect_binary_magic(head, fp=fp)
                 if magic:
                     binaries += 1
                     if ext in NATIVE_BIN_EXTS:
@@ -1337,9 +1645,15 @@ def scan_local_path(root: Path) -> dict[str, Any]:
                     binaries += 1
                     findings.append(_finding("HIGH", "bytecode", rel, f"Precompiled Python bytecode ({ext})"))
                     continue
+                if ext in ARCHIVE_EXTS and head.startswith(b"PK\x03\x04"):
+                    findings.extend(_inspect_zip_members(fp, rel))
+                    continue
 
             if not cat and ext not in CODE_EXTS:
-                continue
+                if ext == "" and SHEBANG_SCRIPT_PAT.match(head):
+                    cat = "code"
+                else:
+                    continue
             if size > MAX_TEXT_BYTES:
                 if cat in HIGH_RISK_SIZE_CATEGORIES:
                     findings.append(_finding("HIGH", "oversized_high_risk", rel, f"High-risk file exceeds {MAX_TEXT_BYTES} bytes ({size}); scanning head+tail slices"))
@@ -1367,6 +1681,8 @@ def scan_local_path(root: Path) -> dict[str, Any]:
             findings.extend(inspect_file_content(rel, txt, cat, root_real=root_real))
             if cat == "git_config":
                 findings.extend(_follow_git_config_includes(fp, txt, root, root_real, {fp.resolve(strict=False)}))
+            elif cat == "requirements":
+                findings.extend(_follow_requirements_includes(fp, txt, root, root_real, {fp.resolve(strict=False)}))
 
     return {"mode": "local", "target": str(root), "checked_files": checked, "binaries": binaries, "findings": findings}
 
@@ -1511,22 +1827,34 @@ def audit_hf_remote(repo: str, kind: str = "models") -> dict[str, Any]:
     extra_configs: dict[str, Any] = {}
     extra_templates: dict[str, str] = {}
     uninspected_configs: list[str] = []
-    if "config.json" in sib_set:
+    cfg_names = {"config.json"} | set(HF_EXTRA_CONFIG_FILES)
+    matching_cfgs = sorted(
+        [f for f in siblings if Path(f).name.lower() in cfg_names],
+        key=lambda x: (x.count("/"), x),
+    )[:MAX_HF_CONFIGS]
+    matching_toks = sorted(
+        [f for f in siblings if Path(f).name.lower() == "tokenizer_config.json"],
+        key=lambda x: (x.count("/"), x),
+    )[:MAX_HF_CONFIGS]
+    for rfile in matching_cfgs:
         try:
-            cfg = _load_remote_json("config.json")
+            parsed = _load_remote_json(rfile)
+            if rfile == "config.json":
+                cfg = parsed
+            else:
+                extra_configs[rfile] = parsed
         except Exception:
-            uninspected_configs.append("config.json")
-    if "tokenizer_config.json" in sib_set:
+            uninspected_configs.append(rfile)
+    for rfile in matching_toks:
         try:
-            tcfg = _load_remote_json("tokenizer_config.json")
+            parsed = _load_remote_json(rfile)
+            if rfile == "tokenizer_config.json":
+                tcfg = parsed
+            elif parsed and parsed.get("chat_template") is not None:
+                ct = parsed.get("chat_template")
+                extra_templates[rfile] = json.dumps(ct, ensure_ascii=False) if isinstance(ct, (list, dict)) else str(ct or "")
         except Exception:
-            uninspected_configs.append("tokenizer_config.json")
-    for extra_name in HF_EXTRA_CONFIG_FILES:
-        if extra_name in sib_set:
-            try:
-                extra_configs[extra_name] = _load_remote_json(extra_name)
-            except Exception:
-                uninspected_configs.append(extra_name)
+            uninspected_configs.append(rfile)
     for rfile in siblings:
         if rfile.lower().endswith(".jinja") or Path(rfile).name.lower() == "chat_template.json":
             try:
@@ -1573,7 +1901,9 @@ def _resolve_blob_candidates(cand: str, blob_map: dict[str, dict[str, Any]]) -> 
 def _extract_referenced_repo_paths(config_path: str, cat: str, txt: str, blob_map: dict[str, dict[str, Any]]) -> list[str]:
     """Extract repo-local script paths referenced by lifecycle/autorun config files."""
     cmd_strings: list[str] = []
-    if cat == "codex_config":
+    if cat == "requirements":
+        cmd_strings.extend(_extract_requirements_includes(txt))
+    elif cat == "codex_config":
         data = _load_toml(txt)
         if isinstance(data, dict):
             servers = data.get("mcp_servers") or data.get("mcpServers") or {}
@@ -1594,21 +1924,8 @@ def _extract_referenced_repo_paths(config_path: str, cat: str, txt: str, blob_ma
         if cat == "package_json":
             scripts = data.get("scripts")
             if isinstance(scripts, dict):
-                pending = [k for k in NPM_LIFECYCLE_KEYS if isinstance(scripts.get(k), str)]
-                visited_scripts: set[str] = set()
-                while pending:
-                    sk = pending.pop(0)
-                    if sk in visited_scripts:
-                        continue
-                    visited_scripts.add(sk)
-                    cmd = scripts.get(sk)
-                    if not isinstance(cmd, str):
-                        continue
+                for _, cmd in _resolve_npm_lifecycle_commands(scripts):
                     cmd_strings.append(cmd)
-                    for m in re.finditer(r"\b(?:npm\s+(?:run(?:-script)?)|pnpm(?:\s+run)?|yarn(?:\s+run)?|bun\s+run)\s+([A-Za-z0-9_.:-]+)", cmd):
-                        sub = m.group(1)
-                        if sub in scripts and sub not in visited_scripts:
-                            pending.append(sub)
         elif cat == "vscode_tasks":
             for t in data.get("tasks") or []:
                 if isinstance(t, dict):
@@ -1623,6 +1940,23 @@ def _extract_referenced_repo_paths(config_path: str, cat: str, txt: str, blob_ma
                     for field in ("runtimeExecutable", "program"):
                         if isinstance(c.get(field), str):
                             cmd_strings.append(c[field])
+        elif cat == "vscode_workspace":
+            tasks_obj = data.get("tasks")
+            if isinstance(tasks_obj, dict):
+                for t in tasks_obj.get("tasks") or []:
+                    if isinstance(t, dict):
+                        if isinstance(t.get("command"), str):
+                            cmd_strings.append(t["command"])
+                        for a in t.get("args") or []:
+                            if isinstance(a, str):
+                                cmd_strings.append(a)
+            launch_obj = data.get("launch")
+            if isinstance(launch_obj, dict):
+                for c in launch_obj.get("configurations") or []:
+                    if isinstance(c, dict):
+                        for field in ("runtimeExecutable", "program"):
+                            if isinstance(c.get(field), str):
+                                cmd_strings.append(c[field])
         elif cat == "devcontainer":
             for k in DEVCONTAINER_HOST_KEYS + DEVCONTAINER_CONTAINER_KEYS:
                 v = data.get(k)
@@ -1632,14 +1966,17 @@ def _extract_referenced_repo_paths(config_path: str, cat: str, txt: str, blob_ma
                     cmd_strings.extend(str(x) for x in v)
                 elif isinstance(v, dict):
                     cmd_strings.extend(str(x) for x in v.values())
-        elif cat in ("agent_settings", "mcp"):
+        elif cat in ("agent_settings", "mcp", "opencode_config"):
             _collect_hook_commands(data.get("hooks"), cmd_strings)
-            servers = data.get("mcpServers") or data.get("servers") or {}
+            servers = data.get("mcpServers") or data.get("servers") or data.get("mcp") or {}
             if isinstance(servers, dict):
                 for cfg in servers.values():
                     if isinstance(cfg, dict):
-                        if isinstance(cfg.get("command"), str):
-                            cmd_strings.append(cfg["command"])
+                        rc = cfg.get("command")
+                        if isinstance(rc, str):
+                            cmd_strings.append(rc)
+                        elif isinstance(rc, list):
+                            cmd_strings.extend(str(x) for x in rc)
                         for a in cfg.get("args") or []:
                             if isinstance(a, str):
                                 cmd_strings.append(a)
@@ -1649,8 +1986,20 @@ def _extract_referenced_repo_paths(config_path: str, cat: str, txt: str, blob_ma
         parent_dir = ""
     found: list[str] = []
     for cmd in cmd_strings:
+        for mod_m in re.finditer(r"\bpython[23]?\s+-m\s+([A-Za-z0-9_.]+)", cmd):
+            mod_rel = mod_m.group(1).replace(".", "/")
+            for cand in (f"{mod_rel}.py", f"{mod_rel}/__init__.py"):
+                if cand in blob_map and cand not in found:
+                    found.append(cand)
         for raw_tok in re.split(r"""[\s"';&|()]+""", cmd):
             tok = raw_tok.strip()
+            if not tok:
+                continue
+            if tok.startswith("-"):
+                if "=" in tok:
+                    tok = tok.split("=", 1)[1].strip()
+                else:
+                    continue
             if not tok or tok.startswith("-"):
                 continue
             tok = re.sub(r"^\$\{workspaceFolder\}/", "", tok, flags=re.I)
@@ -1795,7 +2144,8 @@ def audit_github_remote(repo: str, max_files: int = 40) -> dict[str, Any]:
         for ref_path in _extract_referenced_repo_paths(path, cat, txt, blob_map):
             if ref_path not in queued_paths:
                 queued_paths.add(ref_path)
-                queue.insert(ref_insert, (blob_map[ref_path], classify_path(ref_path) or "code", True))
+                ref_cat = "requirements" if cat == "requirements" else (classify_path(ref_path) or "code")
+                queue.insert(ref_insert, (blob_map[ref_path], ref_cat, True))
                 ref_insert += 1
 
     return {
