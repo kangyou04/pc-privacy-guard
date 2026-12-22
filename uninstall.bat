@@ -6,7 +6,7 @@ cd /d "%APP_DIR%"
 
 echo [1/4] Stopping PC Privacy Guard processes...
 taskkill /IM PCPrivacyGuard.exe /F >nul 2>&1
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$dir = [Environment]::GetEnvironmentVariable('APP_DIR').TrimEnd('\').ToLower(); Get-CimInstance Win32_Process | Where-Object { ($_.Name -like 'python*' -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($dir)) -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -and $_.CommandLine -like '*PCPrivacyGuard_TrayIcon*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$dir = [Environment]::GetEnvironmentVariable('APP_DIR').TrimEnd('\').ToLower(); Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.Name -like 'python*' -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($dir)) -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -and $_.CommandLine -like '*PCPrivacyGuard_TrayIcon*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 echo [2/4] Removing Windows startup registry entry (if registered)...
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "PCPrivacyGuard" /f >nul 2>&1
