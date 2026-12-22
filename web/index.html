@@ -671,7 +671,7 @@
       <div class="card">
         <h2><span data-i18n="card_canary">상시 숨김 카나리 미끼 파일 (랜섬웨어 · 스틸러 · 악성 AI 웜 함정)</span> <span id="canary-badge" class="badge badge-ok">...</span></h2>
         <div style="font-size:12.5px; color:var(--muted); line-height:1.55; margin-bottom:10px;" data-i18n="canary_desc">
-          바탕화면·문서 폴더에 사용자 눈에 보이지 않는 숨김 미끼 파일(.pg_canary_aws_keys.env 등)을 상시 배치합니다. 정상 사용자는 건드리지 않으므로 오탐 0%이며, 랜섬웨어·스틸러·악성 AI 웜이 이 파일을 수정·암호화·삭제·이름변경하는 순간 즉시 최고 등급 경보를 발동합니다.
+          감시 폴더에 숨김 미끼 파일(.pg_canary_aws_keys.env 등)을 배치해 랜섬웨어·파괴형 웜의 수정·암호화·삭제·이름변경을 즉시 감지합니다. (단순 읽기 전용 유출은 OS 구조상 감지되지 않으며, 폴더·업로드 상관 감시로 보완됩니다.)
         </div>
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:10px;">
           <label class="toggle">
@@ -986,7 +986,7 @@
         fb_naver_copied: '문의 내용을 복사했습니다. 네이버 메일 받는 사람에 kangyou04@naver.com 을 넣고 붙여넣기(Ctrl+V) 해주세요.',
         footer_free_notice: '🛡️ PC Privacy Guard는 100% 무료 프로그램입니다 (개인·소상공인·기업 내부 무료). 돈을 내고 구매하셨다면 무단 재판매이므로 환불을 요청하세요.',
         card_canary: '상시 숨김 카나리 미끼 파일 (랜섬웨어 · 스틸러 · 악성 AI 웜 함정)',
-        canary_desc: '바탕화면·문서 폴더에 사용자 눈에 보이지 않는 숨김 미끼 파일(.pg_canary_aws_keys.env 등)을 상시 배치합니다. 정상 사용자는 건드리지 않으므로 오탐 0%이며, 랜섬웨어·스틸러·악성 AI 웜이 이 파일을 수정·암호화·삭제·이름변경하는 순간 즉시 최고 등급 경보를 발동합니다.',
+        canary_desc: '감시 폴더에 숨김 미끼 파일(.pg_canary_aws_keys.env 등)을 배치해 랜섬웨어·파괴형 웜의 수정·암호화·삭제·이름변경을 즉시 감지합니다. (단순 파일 읽기 전용 유출은 OS 구조상 감지되지 않으며 업로드·Sysmon 감시로 보완됩니다.)',
         canary_toggle_label: '상시 숨김 카나리 미끼 파일 활성화 (끄면 미끼 파일 즉시 자동 삭제)',
         canary_on: '함정 활성', canary_off: '꺼짐', canary_empty: '배치된 미끼 파일 없음',
         msg_canary_on: '숨김 카나리 미끼 파일을 배치했습니다.', msg_canary_off: '카나리 미끼 파일을 모두 삭제하고 비활성화했습니다.',
@@ -1084,7 +1084,7 @@
         fb_naver_copied: 'Message copied. Paste (Ctrl+V) in Naver Mail and send to kangyou04@naver.com.',
         footer_free_notice: '🛡️ PC Privacy Guard is 100% FREE (personal & internal business use). If you paid for this software, it is an unauthorized resale — request a refund.',
         card_canary: 'Always-On Hidden Canary Decoy Files (Ransomware · Stealer · AI Worm Trap)',
-        canary_desc: 'Places invisible hidden decoy files (.pg_canary_aws_keys.env, etc.) inside Desktop and Documents. Normal users never see or touch them (0% false positives), while ransomware, stealers, or malicious AI worms that modify, encrypt, delete, or rename them trigger an immediate top-priority alert.',
+        canary_desc: 'Places hidden decoy files (.pg_canary_aws_keys.env, etc.) in watched folders to instantly detect modify, encrypt, delete, or rename actions by ransomware and destructive worms. (Silent read-only access is not signaled by Windows file watchers.)',
         canary_toggle_label: 'Enable Hidden Canary Decoy Files (turning off deletes decoys immediately)',
         canary_on: 'Trap Active', canary_off: 'Disabled', canary_empty: 'No decoy files deployed',
         msg_canary_on: 'Hidden Canary Decoy files deployed.', msg_canary_off: 'All Canary Decoy files removed and disabled.',
@@ -1182,7 +1182,7 @@
         fb_naver_copied: '内容をコピーしました。Naverメールで kangyou04@naver.com 宛に貼り付けて送信してください。',
         footer_free_notice: '🛡️ PC Privacy Guard は 100% 無料ソフトです（個人・社内利用無料）。有料で購入された場合は無断再販売ですので返金をご請求ください。',
         card_canary: '常時隠しカナリアおとりファイル（ランサムウェア・スティーラー・悪性AIワーム対策）',
-        canary_desc: 'デスクトップやドキュメント内にユーザーには見えない隠しおとりファイル（.pg_canary_aws_keys.env 等）を常時配置します。通常操作で触れないため誤検知0%で、ランサムウェアやスティーラーが変更・暗号化・削除・リネームした瞬間に最高レベルのアラートを発報します。',
+        canary_desc: '監視フォルダに隠しおとりファイル（.pg_canary_aws_keys.env 等）を配置し、ランサムウェアや破壊型ワームによる変更・暗号化・削除・リネームを即時検知します（OS仕様上、読み取り専用アクセスは対象外です）。',
         canary_toggle_label: '隠しカナリアおとりファイルを有効化（オフにすると即自動削除）',
         canary_on: 'トラップ稼働中', canary_off: 'オフ', canary_empty: '配置されたおとりファイルはありません',
         msg_canary_on: '隠しカナリアおとりファイルを配置しました。', msg_canary_off: 'おとりファイルをすべて削除し無効化しました。',
@@ -1280,7 +1280,7 @@
         fb_naver_copied: '已复制反馈内容，请在 Naver 邮箱收件人填写 kangyou04@naver.com 并粘贴发送。',
         footer_free_notice: '🛡️ PC Privacy Guard 为 100% 免费软件（个人与企业内部免费使用）。如您为本软件付过费，属于未经授权的倒卖，请立即申请退款。',
         card_canary: '常驻隐藏金丝雀诱饵文件（勒索软件 · 窃密木马 · 恶意 AI 蠕虫陷阱）',
-        canary_desc: '在桌面和文档目录常驻用户不可见的隐藏诱饵文件（如 .pg_canary_aws_keys.env）。正常使用不会误触（零误报），一旦勒索软件、窃密木马或恶意 AI 蠕虫对其进行修改、加密、删除或重命名，立即触发最高级别告警。',
+        canary_desc: '在监控文件夹中部署隐藏诱饵文件（如 .pg_canary_aws_keys.env），一旦勒索软件或破坏型蠕虫对其进行修改、加密、删除或重命名即刻告警。（Windows 文件监控机制不报告静默只读访问。）',
         canary_toggle_label: '启用常驻隐藏金丝雀诱饵文件（关闭后立即自动清理诱饵文件）',
         canary_on: '陷阱已启用', canary_off: '已关闭', canary_empty: '当前未部署诱饵文件',
         msg_canary_on: '已部署隐藏金丝雀诱饵文件。', msg_canary_off: '已清理并关闭金丝雀诱饵文件。',
@@ -1378,7 +1378,7 @@
         fb_naver_copied: 'Texto copiado. Pégalo (Ctrl+V) en Naver Mail y envíalo a kangyou04@naver.com.',
         footer_free_notice: '🛡️ PC Privacy Guard es 100% GRATUITO (uso personal e interno). Si pagaste por este software, es una reventa no autorizada: solicita un reembolso.',
         card_canary: 'Archivos Canario Ocultos Permanentes (Trampa contra Ransomware y Gusanos IA)',
-        canary_desc: 'Coloca archivos señuelo ocultos (.pg_canary_aws_keys.env, etc.) en Escritorio y Documentos. No molestan ni generan falsos positivos, pero si ransomware, stealers o gusanos IA los modifican, cifran, borran o renombran, salta una alerta crítica inmediata.',
+        canary_desc: 'Coloca archivos señuelo ocultos (.pg_canary_aws_keys.env, etc.) en carpetas monitoreadas para detectar al instante modificaciones, cifrado, borrado o renombrado por ransomware o gusanos destructivos. (El acceso silencioso de solo lectura no dispara alertas del monitor de archivos de Windows.)',
         canary_toggle_label: 'Activar archivos Canario ocultos (al desactivar se eliminan al instante)',
         canary_on: 'Trampa Activa', canary_off: 'Desactivado', canary_empty: 'No hay archivos señuelo desplegados',
         msg_canary_on: 'Archivos Canario ocultos desplegados.', msg_canary_off: 'Archivos Canario eliminados y desactivados.',
@@ -1418,11 +1418,29 @@
       });
       showToast('Language: ' + e.target.options[e.target.selectedIndex].text);
     });
-    function apiFetch(url, options = {}) {
+    async function apiFetch(url, options = {}) {
       const headers = Object.assign({}, options.headers || {}, {
         'X-Guard-Token': GUARD_CSRF_TOKEN
       });
-      return fetch(url, Object.assign({}, options, { headers }));
+      const resp = await fetch(url, Object.assign({}, options, { headers }));
+      if (resp.status === 403) {
+        let cloneData = null;
+        try { cloneData = await resp.clone().json(); } catch (e) {}
+        if (cloneData && cloneData.requires_pin) {
+          const pin = window.prompt(t('lbl_admin_pin') || 'Admin PIN');
+          if (pin && pin.trim()) {
+            const unlockRes = await fetch('/api/admin/unlock', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Guard-Token': GUARD_CSRF_TOKEN },
+              body: JSON.stringify({ pin: pin.trim() })
+            });
+            if (unlockRes.ok) {
+              return fetch(url, Object.assign({}, options, { headers }));
+            }
+          }
+        }
+      }
+      return resp;
     }
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -2273,7 +2291,7 @@
         </tbody></table>` : `<div class="empty">${t('empty_events')}</div>`;
 
       // Recent unallowed alerts card on Live tab
-      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound', 'canary', 'exposed_port']);
+      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound', 'canary', 'exposed_port', 'download']);
       const alerts = list.filter(e => !e.suppressed && alertCats.has(e.category)).slice(0, 10);
       const alertBox = document.getElementById('recent-alerts-container');
       alertBox.innerHTML = alerts.length ? `<table>

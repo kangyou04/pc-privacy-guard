@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import base64
 import csv
+import ctypes
 import io
 import os
 import re
 import subprocess
+import sys
 import time
+from pathlib import Path
 from typing import Any
 
 
@@ -19,10 +22,71 @@ PROTECTED_PROCESS_NAMES = {
     "lsass.exe",
     "winlogon.exe",
     "explorer.exe",
+    "svchost.exe",
+    "dwm.exe",
+    "conhost.exe",
+    "audiodg.exe",
+    "searchhost.exe",
+    "taskmgr.exe",
+    "msmpeng.exe",
+    "mpdefendercoreservice.exe",
+    "securityhealthservice.exe",
+    "securityhealthsystray.exe",
+    "nissrv.exe",
+    "pcprivacyguard.exe",
     "python.exe",
     "pythonw.exe",
     "filewatcher",
 }
+
+
+def _current_protected_names() -> set[str]:
+    names = set(PROTECTED_PROCESS_NAMES)
+    try:
+        exe_name = Path(sys.executable).name.lower()
+        if exe_name:
+            names.add(exe_name)
+    except Exception:
+        pass
+    return names
+
+
+def is_admin_process() -> bool:
+    """현재 프로세스가 Windows 관리자 권한으로 실행 중인지 확인한다."""
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def harden_data_dir_acl(data_dir: Path) -> bool:
+    """관리자 권한 실행 시 data/ 폴더(DB·세션토큰)를 관리자/SYSTEM 전용 ACL로 잠근다."""
+    if not is_admin_process():
+        return False
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [
+                "icacls",
+                str(data_dir),
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="cp949",
+            errors="replace",
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
 
 
 class AlertNotifier:
@@ -147,15 +211,21 @@ def _get_process_name_by_pid(pid: int) -> str:
 
 
 def terminate_process_by_pid(pid: int, process_name: str = "") -> dict[str, Any]:
-    """지정된 PID 프로세스를 강제 종료한다 (시스템 핵심 프로세스 및 자기 자신 보호)."""
+    """지정된 PID 프로세스를 강제 종료한다 (시스템·보안 프로세스, 자기 자신, PID 재사용 보호)."""
     if not isinstance(pid, int) or pid <= 4 or pid == os.getpid():
         return {"ok": False, "message": "종료할 수 없는 시스템 또는 감시 앱 PID입니다."}
+    protected = _current_protected_names()
     declared_name = (process_name or "").strip().lower()
-    if declared_name in PROTECTED_PROCESS_NAMES:
-        return {"ok": False, "message": f"Windows 핵심 프로세스({process_name})는 종료할 수 없습니다."}
+    if declared_name in protected:
+        return {"ok": False, "message": f"보호 대상 프로세스({process_name})는 종료할 수 없습니다."}
     actual_name = _get_process_name_by_pid(pid)
-    if actual_name in PROTECTED_PROCESS_NAMES:
-        return {"ok": False, "message": f"Windows 핵심 프로세스({actual_name})는 종료할 수 없습니다."}
+    if actual_name in protected:
+        return {"ok": False, "message": f"보호 대상 프로세스({actual_name})는 종료할 수 없습니다."}
+    if declared_name and actual_name and actual_name != declared_name:
+        return {
+            "ok": False,
+            "message": f"PID {pid}의 현재 프로세스({actual_name})가 요청 대상({declared_name})과 달라 종료를 중단했습니다.",
+        }
     try:
         proc = subprocess.run(
             ["taskkill", "/PID", str(pid), "/F"],
@@ -179,7 +249,7 @@ def terminate_process_by_name(process_name: str) -> dict[str, Any]:
     clean = (process_name or "").strip().lower()
     if not clean or not re.fullmatch(r"[a-z0-9._ -]+\.exe", clean):
         return {"ok": False, "message": f"강제 종료할 수 없는 대상 이름입니다: {process_name}"}
-    if clean in PROTECTED_PROCESS_NAMES:
+    if clean in _current_protected_names():
         return {"ok": False, "message": f"보호 대상 프로세스({clean})는 강제 종료할 수 없습니다."}
     try:
         proc = subprocess.run(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import subprocess
@@ -207,36 +208,45 @@ def launch_tray_icon_process(
     show_balloon: bool = False,
 ) -> subprocess.Popen[Any] | None:
     """Windows 우측 하단 작업표시줄 시스템 트레이 아이콘(.NET NotifyIcon)을 단일 인스턴스로 실행한다."""
-    safe_url = url.replace("'", "''")
+    run_dir = _runtime_base_dir(base_dir)
     if _is_frozen():
-        widget_exe = str(Path(sys.executable).resolve()).replace("'", "''")
-        widget_args = f"--only-widget --url {safe_url}"
+        widget_exe = str(Path(sys.executable).resolve())
+        widget_args = f"--only-widget --url {url}"
     else:
-        widget_exe = _pythonw_executable().replace("'", "''")
-        widget_py = str(base_dir / "guard" / "widget.py").replace("'", "''")
-        widget_args = f'"{widget_py}" --url {safe_url}'
-    balloon_ps = (
-        "$notify.ShowBalloonTip(3000, 'PC Privacy Guard', '실시간 보안 감시가 작업표시줄 트레이에서 계속 실행 중입니다. 클릭하면 위젯이 다시 열립니다.', [System.Windows.Forms.ToolTipIcon]::Info)"
-        if show_balloon
-        else ""
-    )
+        widget_exe = _pythonw_executable()
+        widget_py = str(run_dir / "guard" / "widget.py")
+        widget_args = f'"{widget_py}" --url {url}'
 
-    app_browser = (find_app_browser() or "").replace("'", "''")
-    open_dash_ps = (
-        f"Start-Process -FilePath '{app_browser}' -ArgumentList '--app={safe_url}/ --window-size=1260,840 --new-window'"
-        if app_browser
-        else f"Start-Process '{safe_url}/'"
-    )
+    app_browser = find_app_browser() or ""
 
-    ps_script = f"""
+    def _b64(val: str) -> str:
+        return base64.b64encode(val.encode("utf-8")).decode("ascii")
+
+    env = os.environ.copy()
+    env["PG_TRAY_URL_B64"] = _b64(url)
+    env["PG_TRAY_WEXE_B64"] = _b64(widget_exe)
+    env["PG_TRAY_WARGS_B64"] = _b64(widget_args)
+    env["PG_TRAY_BROWSER_B64"] = _b64(app_browser)
+    env["PG_TRAY_BALLOON"] = "1" if show_balloon else "0"
+
+    ps_script = r"""
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Local\\PCPrivacyGuard_TrayIcon', [ref]$createdNew)
-if (-not $createdNew) {{
-    exit 0
-}}
+$mutex = New-Object System.Threading.Mutex($true, 'Local\PCPrivacyGuard_TrayIcon', [ref]$createdNew)
+if (-not $createdNew) { exit 0 }
+
+function Dec([string]$name) {
+    $raw = [Environment]::GetEnvironmentVariable($name)
+    if (-not $raw) { return '' }
+    return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($raw))
+}
+$url = Dec 'PG_TRAY_URL_B64'
+$widgetExe = Dec 'PG_TRAY_WEXE_B64'
+$widgetArgs = Dec 'PG_TRAY_WARGS_B64'
+$appBrowser = Dec 'PG_TRAY_BROWSER_B64'
+$showBalloon = ([Environment]::GetEnvironmentVariable('PG_TRAY_BALLOON') -eq '1')
 
 $bmp = New-Object System.Drawing.Bitmap 32, 32
 $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -253,32 +263,45 @@ $icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = $icon
-$notify.Text = 'PC Privacy Guard — 실시간 보안 감시 활성'
+$notify.Text = 'PC Privacy Guard'
 $notify.Visible = $true
-{balloon_ps}
+if ($showBalloon) {
+    $notify.ShowBalloonTip(3000, 'PC Privacy Guard', '실시간 보안 감시가 작업표시줄 트레이에서 계속 실행 중입니다. 클릭하면 위젯이 다시 열립니다.', [System.Windows.Forms.ToolTipIcon]::Info)
+}
+
+$openDash = {
+    if ($appBrowser) {
+        Start-Process -FilePath $appBrowser -ArgumentList ("--app=" + $url.TrimEnd('/') + "/ --window-size=1260,840 --new-window")
+    } else {
+        Start-Process ($url.TrimEnd('/') + '/')
+    }
+}
+$openWidget = {
+    Start-Process -FilePath $widgetExe -ArgumentList $widgetArgs -WindowStyle Hidden
+}
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itemDash = $menu.Items.Add('Open Dashboard')
-$itemDash.Add_Click({{ {open_dash_ps} }})
+$itemDash.Add_Click($openDash)
 
 $itemWidget = $menu.Items.Add('Open Mini Widget')
-$itemWidget.Add_Click({{ Start-Process -FilePath '{widget_exe}' -ArgumentList '{widget_args}' -WindowStyle Hidden }})
+$itemWidget.Add_Click($openWidget)
 
 $menu.Items.Add('-') | Out-Null
 $itemExit = $menu.Items.Add('Close Tray Icon')
-$itemExit.Add_Click({{
+$itemExit.Add_Click({
     $notify.Visible = $false
     $notify.Dispose()
     [System.Windows.Forms.Application]::Exit()
-}})
+})
 
 $notify.ContextMenuStrip = $menu
-$notify.Add_MouseClick({{
+$notify.Add_MouseClick({
     param($sender, $e)
-    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {{
-        Start-Process -FilePath '{widget_exe}' -ArgumentList '{widget_args}' -WindowStyle Hidden
-    }}
-}})
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        & $openWidget
+    }
+})
 
 [System.Windows.Forms.Application]::Run()
 """
@@ -295,6 +318,7 @@ $notify.Add_MouseClick({{
                 "-Command",
                 ps_script,
             ],
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

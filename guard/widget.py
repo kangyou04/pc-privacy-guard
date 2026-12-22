@@ -5,7 +5,7 @@ import ctypes
 import json
 import sys
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, simpledialog
 import webbrowser
 from pathlib import Path
 from urllib.error import HTTPError
@@ -277,7 +277,7 @@ class PrivacyGuardWidget:
             fg="#58a6ff" if self.topmost else "#8b949e",
         )
 
-    def _call_api_post(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+    def _call_api_post(self, path: str, payload: dict[str, object], _retried: bool = False) -> dict[str, object]:
         token = read_session_token(BASE_DIR)
         if not token:
             return {"ok": False, "message": "Session token unavailable."}
@@ -296,6 +296,17 @@ class PrivacyGuardWidget:
         except HTTPError as err:
             try:
                 body = json.loads(err.read().decode("utf-8"))
+                if err.code == 403 and body.get("requires_pin") and not _retried and path != "/api/admin/unlock":
+                    pin = simpledialog.askstring(
+                        "PC Privacy Guard",
+                        self.s.get("usb_pin_lbl", "Admin PIN"),
+                        show="*",
+                        parent=self.root,
+                    )
+                    if pin and pin.strip():
+                        unlock = self._call_api_post("/api/admin/unlock", {"pin": pin.strip()}, _retried=True)
+                        if unlock.get("ok"):
+                            return self._call_api_post(path, payload, _retried=True)
                 return {
                     "ok": False,
                     "message": str(body.get("error") or body.get("message") or f"HTTP {err.code}"),

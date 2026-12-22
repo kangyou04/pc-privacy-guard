@@ -371,9 +371,22 @@ class GuardEngine:
         self._was_usb_approved = bool(usb_state["approved"])
 
         usb_snapshot, usb_alerts = self.usb_monitor.scan()
+        drained_transfers = self.usb_monitor.drain_transfers()
+        if drained_transfers:
+            is_approved_now = bool(usb_state["approved"])
+            for fitem in drained_transfers:
+                self.storage.add_usb_transfer(
+                    drive=str(fitem["drive"]),
+                    drive_label=str(fitem["label"]),
+                    file_name=str(fitem["file_name"]),
+                    file_path=str(fitem["file_path"]),
+                    size_bytes=int(fitem.get("size_bytes") or 0),
+                    approved=is_approved_now,
+                    approval_reason=str(usb_state["reason"]) if is_approved_now else "",
+                )
         for ua in usb_alerts:
             is_approved_write = (ua.kind == "usb_file_write") and bool(usb_state["approved"])
-            if ua.kind == "usb_file_write" and ua.files:
+            if not drained_transfers and ua.kind == "usb_file_write" and ua.files:
                 for fitem in ua.files:
                     self.storage.add_usb_transfer(
                         drive=ua.drive,

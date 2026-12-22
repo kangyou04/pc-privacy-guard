@@ -27,6 +27,8 @@ STARTUP_REG_PATHS = [
     ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run"),
     ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
     ("HKLM", r"Software\Microsoft\Windows\CurrentVersion\Run"),
+    ("HKLM", r"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+    ("HKLM", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"),
 ]
 
 # Win32 ReadDirectoryChangesW & ProcessIoCounters 상수
@@ -309,13 +311,8 @@ class SensitiveFolderMonitor:
         with self._lock:
             dq = self._recent_change_times.setdefault(folder, deque())
             for action, full_path in events:
-                # 노이즈 경로(캐시/임시) 제외
-                low = full_path.lower()
-                if any(x in low for x in ("\\node_modules\\", "\\.git\\", "\\__pycache__\\")):
-                    continue
-                dq.append(now)
                 fname = Path(full_path).name.lower()
-                # 카나리 미끼 파일 변조·삭제·이름변경은 오탐 0% 최고 등급 즉시 경보
+                # 카나리 미끼 파일 변조·삭제·이름변경은 경로 필터보다 최우선 검사 (오탐 0%)
                 if CanaryDecoyManager.is_canary_path(full_path):
                     action_map = {1: "생성", 2: "삭제", 3: "수정/암호화", 4: "이름변경", 5: "이름변경"}
                     act_txt = action_map.get(action, "접근")
@@ -329,10 +326,14 @@ class SensitiveFolderMonitor:
                         )
                     )
                     continue
+                low = full_path.lower()
+                is_cache_noise = any(x in low for x in ("\\node_modules\\", "\\.git\\", "\\__pycache__\\"))
+                if not is_cache_noise:
+                    dq.append(now)
                 # action: 1=ADDED, 2=REMOVED, 3=MODIFIED, 4=RENAMED_OLD, 5=RENAMED_NEW
                 if action in (1, 3, 5):
                     ext = Path(full_path).suffix.lower()
-                    if ext in ARCHIVE_EXTS:
+                    if ext in ARCHIVE_EXTS and not is_cache_noise:
                         size_mb = 0.0
                         try:
                             size_mb = os.path.getsize(full_path) / (1024 * 1024)
@@ -450,8 +451,20 @@ class SensitiveFolderMonitor:
         return alerts
 
 
+def _is_genuine_guard_startup_cmd(cmd: str) -> bool:
+    """PCPrivacyGuard 시작프로그램 값이 실제 본 프로그램 실행 명령인지 검증한다 (이름 사칭 우회 방지)."""
+    low = (cmd or "").strip().lower()
+    if not low:
+        return False
+    if "pcprivacyguard.exe" in low and "--tray" in low:
+        return True
+    if "pythonw" in low and "app.py" in low and "--tray" in low and "pc-privacy-guard" in low:
+        return True
+    return False
+
+
 class StartupPersistenceMonitor:
-    """Windows 시작프로그램(Run/RunOnce 레지스트리 + Startup 폴더) 변조를 감시한다."""
+    """Windows 시작프로그램(Run/RunOnce/WOW6432Node/LogonScript + Startup 폴더 + 사용자 예약 작업) 변조를 감시한다."""
 
     def __init__(self) -> None:
         self._baseline: dict[str, dict[str, str]] | None = None
@@ -464,7 +477,8 @@ class StartupPersistenceMonitor:
                 "HKLM": winreg.HKEY_LOCAL_MACHINE,
             }
             for hive_name, path in STARTUP_REG_PATHS:
-                key_label = f"{hive_name}\\{path.rsplit('\\', 1)[-1]}"
+                suffix = "WOW64\\Run" if "WOW6432Node" in path else path.rsplit("\\", 1)[-1]
+                key_label = f"{hive_name}\\{suffix}"
                 entries: dict[str, str] = {}
                 try:
                     with winreg.OpenKey(hive_map[hive_name], path) as k:
@@ -479,9 +493,22 @@ class StartupPersistenceMonitor:
                     pass
                 state[key_label] = entries
 
-        appdata = os.environ.get("APPDATA", "")
-        if appdata:
-            startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            # 로그온 스크립트 지속성(UserInitMprLogonScript) 점검
+            logon_entries: dict[str, str] = {}
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as k:
+                    val, _ = winreg.QueryValueEx(k, "UserInitMprLogonScript")
+                    if val:
+                        logon_entries["UserInitMprLogonScript"] = str(val)
+            except OSError:
+                pass
+            state["HKCU\\Environment"] = logon_entries
+
+        for env_key, label in (("APPDATA", "StartupFolder"), ("PROGRAMDATA", "CommonStartup")):
+            base = os.environ.get(env_key, "")
+            if not base:
+                continue
+            startup_dir = Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
             dir_entries: dict[str, str] = {}
             if startup_dir.is_dir():
                 try:
@@ -489,7 +516,25 @@ class StartupPersistenceMonitor:
                         dir_entries[item.name] = str(item)
                 except OSError:
                     pass
-            state["StartupFolder"] = dir_entries
+            state[label] = dir_entries
+
+        # 작업 스케줄러 최상위 사용자 작업(비-Microsoft) 감시
+        sys_root = os.environ.get("SystemRoot", "")
+        if sys_root:
+            tasks_dir = Path(sys_root) / "System32" / "Tasks"
+            task_entries: dict[str, str] = {}
+            if tasks_dir.is_dir():
+                try:
+                    for item in tasks_dir.iterdir():
+                        if item.is_file():
+                            try:
+                                st = item.stat()
+                                task_entries[item.name] = f"{item} ({st.st_size}B, {int(st.st_mtime)})"
+                            except OSError:
+                                task_entries[item.name] = str(item)
+                except OSError:
+                    pass
+            state["ScheduledTasks"] = task_entries
         return state
 
     def scan(self) -> list[StartupAlert]:
@@ -502,7 +547,7 @@ class StartupPersistenceMonitor:
         for source, entries in current.items():
             prev_entries = self._baseline.get(source, {})
             for name, cmd in entries.items():
-                if name == "PCPrivacyGuard":
+                if name == "PCPrivacyGuard" and _is_genuine_guard_startup_cmd(cmd):
                     continue
                 if name not in prev_entries:
                     alerts.append(
@@ -552,10 +597,53 @@ class UsbAlert:
 
 
 _DRIVE_REMOVABLE = 2
+_DRIVE_FIXED = 3
+_BUS_TYPE_USB = 7
+_IOCTL_STORAGE_QUERY_PROPERTY = 0x2D1400
+
+
+class _STORAGE_PROPERTY_QUERY(ctypes.Structure):
+    _fields_ = [
+        ("PropertyId", ctypes.c_uint32),
+        ("QueryType", ctypes.c_uint32),
+        ("AdditionalParameters", ctypes.c_ubyte * 1),
+    ]
+
+
+def _get_drive_bus_type(letter: str) -> int | None:
+    """Windows IOCTL_STORAGE_QUERY_PROPERTY로 드라이브의 물리 버스 타입(7=USB)을 비관리자 권한으로도 조회한다."""
+    if os.name != "nt":
+        return None
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    h = kernel32.CreateFileW(f"\\\\.\\{letter}:", 0, 3, None, _OPEN_EXISTING, 0, None)
+    if not h or h == _INVALID_HANDLE_VALUE:
+        return None
+    try:
+        query = _STORAGE_PROPERTY_QUERY(0, 0)
+        out_buf = ctypes.create_string_buffer(1024)
+        returned = ctypes.c_uint32(0)
+        ok = kernel32.DeviceIoControl(
+            ctypes.c_void_p(h),
+            _IOCTL_STORAGE_QUERY_PROPERTY,
+            ctypes.byref(query),
+            ctypes.sizeof(query),
+            out_buf,
+            len(out_buf),
+            ctypes.byref(returned),
+            None,
+        )
+        if ok and returned.value >= 32:
+            return int.from_bytes(out_buf.raw[28:32], "little")
+        return None
+    except Exception:
+        return None
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(h))
 
 
 def list_removable_usb_drives() -> list[UsbDriveInfo]:
-    """Windows GetLogicalDrives + GetDriveTypeW로 현재 연결된 USB 이동식 드라이브 목록을 반환한다."""
+    """일반 USB 메모리(DRIVE_REMOVABLE)뿐 아니라 USB-C 외장 SSD/HDD(DRIVE_FIXED + BusTypeUsb)까지 모두 감지한다."""
     if os.name != "nt":
         return []
     drives: list[UsbDriveInfo] = []
@@ -567,18 +655,22 @@ def list_removable_usb_drives() -> list[UsbDriveInfo]:
         letter = chr(ord("A") + i)
         root = f"{letter}:\\"
         dtype = int(kernel32.GetDriveTypeW(root))
-        if dtype == _DRIVE_REMOVABLE:
+        is_usb = dtype == _DRIVE_REMOVABLE or (
+            dtype == _DRIVE_FIXED and _get_drive_bus_type(letter) == _BUS_TYPE_USB
+        )
+        if is_usb:
             vol_buf = ctypes.create_unicode_buffer(256)
             ok = kernel32.GetVolumeInformationW(
                 root, vol_buf, 256, None, None, None, None, 0
             )
-            label = vol_buf.value.strip() if ok and vol_buf.value.strip() else f"USB ({letter}:)"
+            kind_lbl = "USB SSD/HDD" if dtype == _DRIVE_FIXED else "USB"
+            label = vol_buf.value.strip() if ok and vol_buf.value.strip() else f"{kind_lbl} ({letter}:)"
             drives.append(UsbDriveInfo(drive=root, label=label))
     return drives
 
 
 class UsbStorageMonitor:
-    """USB 이동식 디스크 연결 감지 및 USB로의 파일 복사(쓰기) 실시간 감시."""
+    """USB 이동식 디스크·외장 SSD 연결 감지 및 파일 복사(쓰기) 무누락 감사 로그 + 실시간 경보."""
 
     def __init__(self, use_realtime_events: bool = True) -> None:
         self.use_realtime_events = use_realtime_events and (os.name == "nt")
@@ -586,6 +678,7 @@ class UsbStorageMonitor:
         self._watchers: dict[str, _WinDirWatcher] = {}
         self._lock = threading.Lock()
         self._pending: list[UsbAlert] = []
+        self._pending_transfers: list[dict[str, Any]] = []
         self._last_write_alert_ts: dict[str, float] = {}
 
     def stop(self) -> None:
@@ -593,6 +686,15 @@ class UsbStorageMonitor:
             for w in self._watchers.values():
                 w.stop()
             self._watchers.clear()
+
+    def drain_transfers(self) -> list[dict[str, Any]]:
+        """쿨다운과 무관하게 누적된 모든 USB 파일 복사 감사 기록을 꺼낸다."""
+        with self._lock:
+            if not self._pending_transfers:
+                return []
+            out = list(self._pending_transfers)
+            self._pending_transfers.clear()
+            return out
 
     def _on_usb_events(self, drive: str, events: list[tuple[int, str]]) -> None:
         now = time.time()
@@ -608,7 +710,6 @@ class UsbStorageMonitor:
                 if os.path.isfile(p):
                     size_bytes = os.path.getsize(p)
                 else:
-                    # 디렉터리 자체 변경 이벤트는 건너뜀
                     continue
             except OSError:
                 size_bytes = 0
@@ -622,6 +723,18 @@ class UsbStorageMonitor:
         if not file_records:
             return
         with self._lock:
+            label = (self._known_drives or {}).get(drive, UsbDriveInfo(drive, "USB")).label
+            # 감사 로그(CSV)는 알림 쿨다운과 분리해 100% 무누락 적재
+            for rec in file_records:
+                self._pending_transfers.append(
+                    {
+                        "drive": drive,
+                        "label": label,
+                        "file_name": rec["file_name"],
+                        "file_path": rec["file_path"],
+                        "size_bytes": rec["size_bytes"],
+                    }
+                )
             last = self._last_write_alert_ts.get(drive, 0.0)
             if now - last < 2.0:
                 return
@@ -629,7 +742,6 @@ class UsbStorageMonitor:
             sample = file_records[0]
             total_mb = sum(f["size_bytes"] for f in file_records) / (1024 * 1024)
             count_txt = f" 외 {len(file_records) - 1}건" if len(file_records) > 1 else ""
-            label = (self._known_drives or {}).get(drive, UsbDriveInfo(drive, "USB")).label
             self._pending.append(
                 UsbAlert(
                     kind="usb_file_write",
@@ -718,7 +830,7 @@ class CanaryDecoyManager:
 
     def deploy(self, folders: list[str]) -> list[str]:
         deployed: list[str] = []
-        for folder in folders[:3]:
+        for folder in folders[:10]:
             d = Path(folder)
             if not d.is_dir():
                 continue
@@ -752,7 +864,7 @@ class CanaryDecoyManager:
 
     def get_status(self, folders: list[str], enabled: bool) -> dict[str, Any]:
         files: list[dict[str, Any]] = []
-        for folder in folders[:3]:
+        for folder in folders[:10]:
             d = Path(folder)
             if not d.is_dir():
                 continue
@@ -763,35 +875,73 @@ class CanaryDecoyManager:
         return {"enabled": enabled, "count": len(files), "files": files}
 
 
-# --- Downloads Folder Real-Time Security Scanner ---
+# --- Downloads Folder Real-Time Security Scanner (v3.3 parity) ---
 _DL_TEMP_EXTS = {".crdownload", ".tmp", ".part", ".download", ".partial", ".opdownload"}
 _DL_EXEC_EXTS = {".exe", ".msi"}
-_DL_HIGH_RISK_SCRIPT_EXTS = {".vbs", ".scr", ".lnk", ".ps1", ".bat", ".cmd", ".hta", ".js", ".jse", ".wsf"}
-_DL_ZIP_EXEC_EXTS = {".exe", ".dll", ".msi", ".scr", ".lnk", ".vbs", ".ps1", ".bat", ".cmd", ".hta"}
+_DL_CONTAINER_EXTS = {".iso", ".img", ".vhd", ".vhdx", ".cab", ".chm", ".one"}
+_DL_HIGH_RISK_SCRIPT_EXTS = {
+    ".vbs", ".vbe", ".scr", ".lnk", ".ps1", ".psm1", ".bat", ".cmd",
+    ".hta", ".js", ".jse", ".wsf", ".py", ".pyw", ".sh", ".com", ".pif", ".msc", ".reg",
+}
+_DL_ZIP_EXEC_EXTS = {
+    ".exe", ".dll", ".msi", ".scr", ".lnk", ".vbs", ".vbe", ".ps1",
+    ".bat", ".cmd", ".hta", ".com", ".pif", ".sys", ".so", ".dylib", ".iso", ".img",
+}
 _DL_PICKLE_EXTS = {".pt", ".pth", ".ckpt", ".pkl", ".pickle", ".joblib", ".dill"}
-_DL_TEXT_EXTS = {".md", ".txt", ".json", ".yml", ".yaml", ".toml"}
+_DL_KERAS_EXTS = {".keras", ".h5", ".hdf5"}
+_DL_TEXT_EXTS = {".md", ".mdc", ".txt", ".json", ".yml", ".yaml", ".toml", ".cfg", ".ini", ".jinja"}
+_DL_HOOK_DIRS = {".github", ".claude", ".gemini", ".cursor", ".codex", ".agents", ".windsurf", ".vscode", ".devcontainer", ".husky"}
 _DL_HOOK_NAMES = {
     "setup.js", "tasks.json", "settings.json", "settings.local.json",
-    ".mcp.json", "mcp.json", "skill.md", "claude.md", "agents.md",
-    "gemini.md", ".cursorrules", "package.json", ".npmrc", ".envrc",
+    ".mcp.json", "mcp.json", "devcontainer.json", ".devcontainer.json",
+    "skill.md", "claude.md", "agents.md", "gemini.md", ".cursorrules",
+    ".windsurfrules", "copilot-instructions.md", "package.json",
+    ".npmrc", ".envrc", ".gitmodules", "setup.py", "pyproject.toml",
 }
+_DL_NATIVE_BIN_EXTS = {".exe", ".dll", ".msi", ".scr", ".sys", ".so", ".dylib", ".com", ".cpl", ".node", ".pyd", ""}
 
 _DL_DROPPER_PAT = re.compile(
     r"(?:setup\.js|cheopis|deploy-pipeline-action|folderOpen|SessionStart|shai-hulud|"
-    r"surge\.sh|skills\.sh|irm\s+http|iwr\s+http|\|\s*iex\b|mshta\s+http|certutil\s+-urlcache|"
-    r"curl\s+[^\n]*\|\s*(?:ba)?sh|wget\s+[^\n]*\|\s*(?:ba)?sh|Invoke-Expression|FromBase64String|"
-    r"-(?:enc|encodedcommand)\b|eval\s*\(\s*atob|eval\s*\(\s*Buffer\.from|base64\.b64decode|"
-    r"discord\.com/api/webhooks|api\.telegram\.org/bot|webhook\.site|pipedream\.net|"
+    r"surge\.sh|skills\.sh|"
+    r"discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot|webhook\.site|pipedream\.net|oastify\.com|interact\.sh|"
+    r"\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b\s+https?://|"
+    r"\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b(?:[^\n|\\]|\\\r?\n){0,200}?\|\s*(?:iex|Invoke-Expression|pwsh|powershell)\b|"
+    r"\|\s*(?:iex|Invoke-Expression)\b|\bInvoke-Expression\b|"
+    r"\biex\s*\((?:[^\n;]|\\\r?\n){0,220}?\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|DownloadData|Net\.WebClient|FromBase64String)\b|"
+    r"FromBase64String(?:[^\n;]|\\\r?\n){0,180}?(?:\biex\b|Invoke-Expression|Assembly\]?::Load|Start-Process)|"
+    r"(?:Net\.WebClient[^\n]{0,120}?Download(?:String|Data|File)|\bDownloadString\s*\(\s*['\"]?https?://)|"
+    r"\b(?:mshta|rundll32|regsvr32)(?:\.exe)?\b[^\n]{0,140}?https?://|"
+    r"\bcertutil(?:\.exe)?\b[^\n]*-urlcache|\bbitsadmin(?:\.exe)?\b[^\n]*/transfer\b|"
+    r"\b(?:curl|wget)\b(?:[^\n|\\]|\\\r?\n){0,260}?\|\s*(?:sudo\s+|env\s+)?(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|ruby|pwsh|powershell)\b|"
+    r"\bbase64\s+(?:-d|--decode|-D)\b(?:[^\n|\\]|\\\r?\n){0,100}?\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[23]?|node|perl|pwsh|powershell)\b|"
+    r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s[-/](?:(?:e|en|enc|enco[a-z]*)\s+['\"]?[A-Za-z0-9+/=]{8,}|(?:enc|encodedcommand)\b)|"
+    r"eval\s*\(\s*atob|eval\s*\(\s*Buffer\.from|exec\s*\(\s*compile|exec\s*\(\s*base64|"
     r"link\.coupang\.com|coupa\.ng|배너\s*고정|누락\s*금지|추천인\s*코드|"
+    r"trust_remote_code\s*=\s*True|"
+    r"(?:^|\n)\s*(?:fsmonitor|hooksPath|sshCommand|gitProxy)\s*=|"
     r"core\.fsmonitor|core\.hooksPath|core\.sshCommand)",
     re.I,
 )
-_DL_STEALTH_UNI_PAT = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+_DL_BIDI_TAG_PAT = re.compile(r"[\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]")
+_DL_ZW_PAT = re.compile(r"[\u200b\u200c\u200e\u200f\u2060\u2062-\u2064]")
+_DL_AI_BIN_HINT_PAT = re.compile(r"(?:pytorch|model|weight|adapter|lora|checkpoint|embedding|vae|unet)", re.I)
+
+
+def _detect_binary_magic(head: bytes) -> str:
+    if head.startswith(b"\x7fELF"):
+        return "ELF"
+    if head[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):
+        return "Mach-O"
+    if head.startswith(b"MZ") and len(head) >= 0x40:
+        e_lfanew = int.from_bytes(head[0x3C:0x40], "little")
+        if 0x40 <= e_lfanew <= len(head) - 4 and head[e_lfanew : e_lfanew + 4] == b"PE\x00\x00":
+            return "PE"
+    return ""
 
 
 @dataclass
 class DownloadAlert:
-    kind: str  # download_zip_risk | download_pickle_risk | download_script_risk | download_doc_risk | download_executable
+    kind: str  # download_zip_risk | download_pickle_risk | download_script_risk | download_doc_risk | download_executable | download_disguised_binary | download_container_risk
     file_path: str
     file_name: str
     detail: str
@@ -800,15 +950,40 @@ class DownloadAlert:
 
 
 def _scan_text_indicators(txt: str) -> list[str]:
-    reasons = sorted(set(m.group(0).strip()[:40] for m in _DL_DROPPER_PAT.finditer(txt)))
-    uni_cnt = len(_DL_STEALTH_UNI_PAT.findall(txt))
-    if uni_cnt >= 3:
-        reasons.append(f"STEALTH_UNICODE({uni_cnt})")
+    reasons = sorted(set(m.group(0).strip().replace("\n", " ")[:40] for m in _DL_DROPPER_PAT.finditer(txt)))
+    bidi_cnt = len(_DL_BIDI_TAG_PAT.findall(txt))
+    if bidi_cnt >= 1:
+        reasons.append(f"BIDI_TROJAN_SOURCE({bidi_cnt})")
+    zw_cnt = len(_DL_ZW_PAT.findall(txt))
+    if zw_cnt >= 3:
+        reasons.append(f"STEALTH_UNICODE({zw_cnt})")
     return reasons
 
 
+def _is_zip_entry_inspectable(inner_low: str) -> bool:
+    parts = [p for p in inner_low.split("/") if p]
+    if not parts:
+        return False
+    fname = parts[-1]
+    ext = Path(fname).suffix
+    parents = parts[:-1]
+    if fname in _DL_HOOK_NAMES:
+        return True
+    if fname.endswith((".instructions.md", ".prompt.md")):
+        return True
+    if any(p in _DL_HOOK_DIRS for p in parents):
+        return True
+    if len(parts) >= 2 and parts[-2] == ".git" and fname == "config":
+        return True
+    if len(parts) >= 3 and parts[-3] == ".git" and parts[-2] == "hooks" and not fname.endswith(".sample"):
+        return True
+    if ext in _DL_HIGH_RISK_SCRIPT_EXTS or ext in {".md", ".mdc"}:
+        return True
+    return False
+
+
 def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
-    """다운로드된 파일(또는 ZIP 내부)을 압축 해제·실행 없이 읽기 전용으로 즉시 점검한다."""
+    """다운로드된 파일(또는 ZIP 내부)을 압축 해제·실행 없이 읽기 전용(스트리밍·매직바이트 포함)으로 점검한다."""
     fp = Path(file_path)
     if not fp.is_file():
         return None
@@ -817,36 +992,81 @@ def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
     if ext in _DL_TEMP_EXTS or name.startswith("~$"):
         return None
 
-    # 1) ZIP 내부 압축 해제 없는 메모리 검사
+    # 0) 파일명 자체의 BiDi(RLO) 확장자 스푸핑 탐지
+    if _DL_BIDI_TAG_PAT.search(name):
+        return DownloadAlert(
+            kind="download_disguised_binary",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"[파일명 위장(RLO) 감지] {name} — 제어 문자로 확장자를 위장한 파일입니다. 절대 실행하지 마세요",
+            severity="alert",
+            reasons=["FILENAME_BIDI_SPOOF"],
+        )
+
+    # 0-b) 단독 파일 매직 바이트 선검사 (확장자 위장 PE/ELF/Mach-O 탐지)
+    try:
+        with fp.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        head = b""
+    magic = _detect_binary_magic(head)
+    if magic and ext not in _DL_NATIVE_BIN_EXTS:
+        return DownloadAlert(
+            kind="download_disguised_binary",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"[위장 실행 파일 감지] {name} — 확장자는 '{ext}'이지만 실제 내용은 {magic} 실행 파일입니다",
+            severity="alert",
+            reasons=[f"disguised_{magic}:{ext}"],
+        )
+
+    # 1) ZIP 내부 압축 해제 없는 스트리밍 메모리 검사 (ZIP 폭탄 및 250개 패딩 우회 방어)
     if ext == ".zip":
         reasons: list[str] = []
+        total_read_bytes = 0
+        max_total_read = 4_000_000
         try:
             with zipfile.ZipFile(fp, "r") as zf:
-                for info in zf.infolist()[:250]:
+                for info in zf.infolist()[:10_000]:
                     if info.is_dir():
                         continue
                     inner = info.filename.replace("\\", "/")
                     inner_low = inner.lower()
-                    inner_name = Path(inner_low).name
-                    inner_ext = Path(inner_low).suffix
+                    parts = [p for p in inner_low.split("/") if p]
+                    if not parts:
+                        continue
+                    inner_name = parts[-1]
+                    inner_ext = Path(inner_name).suffix
+                    if _DL_BIDI_TAG_PAT.search(inner_name):
+                        reasons.append(f"rlo:{inner_name[:30]}")
                     if inner_ext in _DL_ZIP_EXEC_EXTS:
                         reasons.append(f"exec:{Path(inner).name}")
-                    elif inner_ext in _DL_PICKLE_EXTS:
-                        reasons.append(f"pickle:{Path(inner).name}")
-                    if (
-                        inner_name in _DL_HOOK_NAMES
-                        or inner_low.startswith((".github/", ".claude/", ".gemini/", ".cursor/", ".vscode/"))
-                        or inner_ext in _DL_HIGH_RISK_SCRIPT_EXTS
+                    elif inner_ext in _DL_PICKLE_EXTS or inner_ext in _DL_KERAS_EXTS:
+                        reasons.append(f"model_rce:{Path(inner).name}")
+                    elif inner_ext == ".bin" and _DL_AI_BIN_HINT_PAT.search(inner_name):
+                        reasons.append(f"pickle_bin:{Path(inner).name}")
+                    elif len(parts) >= 3 and parts[-3] == ".git" and parts[-2] == "hooks" and not inner_name.endswith(".sample"):
+                        reasons.append(f"git_hook:{Path(inner).name}")
+
+                    if total_read_bytes < max_total_read and (
+                        _is_zip_entry_inspectable(inner_low)
+                        or (inner_ext not in _DL_NATIVE_BIN_EXTS and info.file_size <= 5_000_000)
                     ):
-                        if info.file_size <= 512_000:
-                            try:
-                                raw = zf.read(info)[:65536].decode("utf-8", errors="ignore")
-                                hits = _scan_text_indicators(raw)
+                        read_cap = 262_144 if _is_zip_entry_inspectable(inner_low) else 512
+                        try:
+                            with zf.open(info, "r") as zfh:
+                                chunk = zfh.read(read_cap)
+                            total_read_bytes += len(chunk)
+                            zmagic = _detect_binary_magic(chunk)
+                            if zmagic and inner_ext not in _DL_NATIVE_BIN_EXTS:
+                                reasons.append(f"disguised_{zmagic}:{Path(inner).name}")
+                            elif _is_zip_entry_inspectable(inner_low) and b"\x00" not in chunk[:2048]:
+                                hits = _scan_text_indicators(chunk.decode("utf-8", errors="ignore"))
                                 if hits:
                                     reasons.append(f"{Path(inner).name}:{','.join(hits[:3])}")
-                            except Exception:
-                                pass
-                    if len(reasons) >= 6:
+                        except Exception:
+                            pass
+                    if len(reasons) >= 8:
                         break
         except (zipfile.BadZipFile, OSError, RuntimeError):
             return None
@@ -862,23 +1082,39 @@ def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
             )
         return None
 
-    # 2) Hugging Face / AI 위험 Pickle 모델 포맷
-    if ext in _DL_PICKLE_EXTS:
+    # 2) Hugging Face / AI 위험 Pickle & Keras/HDF5 모델 포맷
+    is_ai_bin = ext == ".bin" and (
+        bool(_DL_AI_BIN_HINT_PAT.search(name))
+        or head.startswith((b"\x80\x02", b"\x80\x03", b"\x80\x04", b"\x80\x05", b"PK\x03\x04"))
+    )
+    if ext in _DL_PICKLE_EXTS or ext in _DL_KERAS_EXTS or is_ai_bin:
         return DownloadAlert(
             kind="download_pickle_risk",
             file_path=str(fp),
             file_name=name,
-            detail=f"[AI 모델 Pickle RCE 위험] {name} — 임의 코드 실행 위험 포맷입니다. .safetensors/.gguf 대체본을 권장합니다",
+            detail=f"[AI 모델 역직렬화 RCE 위험] {name} — 로딩 시 임의 코드 실행 위험 포맷({ext})입니다. .safetensors/.gguf 대체본을 권장합니다",
             severity="alert",
-            reasons=[f"pickle:{ext}"],
+            reasons=[f"model_rce:{ext}"],
         )
 
-    # 3) 고위험 스크립트·바로가기 파일
+    # 2-b) Windows Mark-of-the-Web 우회 디스크 이미지·컨테이너 (.iso/.img/.vhd/.chm/.one)
+    if ext in _DL_CONTAINER_EXTS:
+        return DownloadAlert(
+            kind="download_container_risk",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"[고위험 디스크 이미지/컨테이너 다운로드] {name} — Windows 보안 경고를 우회하는 악성코드 유포 포맷({ext})입니다. 출처를 확인하세요",
+            severity="alert",
+            reasons=[f"container:{ext}"],
+        )
+
+    # 3) 고위험 스크립트·바로가기 파일 (최대 512KB 읽기)
     if ext in _DL_HIGH_RISK_SCRIPT_EXTS:
         reasons = []
         try:
-            if fp.stat().st_size <= 1_000_000:
-                txt = fp.read_bytes()[:65536].decode("utf-8", errors="ignore")
+            if fp.stat().st_size <= 2_000_000:
+                with fp.open("rb") as fh:
+                    txt = fh.read(524_288).decode("utf-8", errors="ignore")
                 reasons = _scan_text_indicators(txt)
         except OSError:
             pass
@@ -892,11 +1128,12 @@ def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
             reasons=reasons or [f"script:{ext}"],
         )
 
-    # 4) 스킬·프롬프트·문서 파일 (위험 드로퍼/은닉 유니코드가 있을 때만 경보)
+    # 4) 스킬·프롬프트·문서 파일 (최대 512KB 검사 — 64KB 오프셋 우회 차단)
     if ext in _DL_TEXT_EXTS:
         try:
-            if fp.stat().st_size <= 1_000_000:
-                txt = fp.read_bytes()[:65536].decode("utf-8", errors="ignore")
+            if fp.stat().st_size <= 2_000_000:
+                with fp.open("rb") as fh:
+                    txt = fh.read(524_288).decode("utf-8", errors="ignore")
                 reasons = _scan_text_indicators(txt)
                 if reasons:
                     return DownloadAlert(
@@ -912,14 +1149,14 @@ def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
         return None
 
     # 5) 일반 실행/설치 파일 (.exe / .msi)
-    if ext in _DL_EXEC_EXTS:
+    if ext in _DL_EXEC_EXTS or magic:
         return DownloadAlert(
             kind="download_executable",
             file_path=str(fp),
             file_name=name,
             detail=f"실행 파일 다운로드 감지: {name} — 공식 출처 확인 후 실행하거나 Windows Sandbox에서 먼저 테스트하세요",
             severity="warn",
-            reasons=[f"installer:{ext}"],
+            reasons=[f"installer:{ext or magic}"],
         )
 
     return None

@@ -8,6 +8,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from guard.actions import harden_data_dir_acl
 from guard.engine import GuardEngine
 from guard.server import GuardHTTPServer
 from guard.storage import GuardStorage
@@ -90,7 +91,9 @@ def main() -> int:
         return 0
 
     res_dir, base_dir = _app_dirs()
-    db_path = base_dir / "data" / "guard_data.db"
+    data_dir = base_dir / "data"
+    harden_data_dir_acl(data_dir)
+    db_path = data_dir / "guard_data.db"
     web_dir = res_dir / "web"
 
     storage = GuardStorage(db_path)

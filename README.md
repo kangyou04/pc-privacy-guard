@@ -59,18 +59,18 @@
    - Clicking `×` minimizes safely to the taskbar system tray while keeping live protection active (auto-reopens on alerts).
    - **Standalone App Window & Optional Center-Screen Alert Popup:** Opens in a clean standalone desktop window (no browser tabs/address bar), with an optional setting to auto-open the alert popup in the **center of the screen** on detection.
    - **In-App Feedback:** Send bug reports or feature requests directly from the top header (`kangyou04@naver.com` / GitHub Issues).
-3. **USB Removable Drive Control & Detailed Transfer Audit (CSV)**
-   - Detects new USB drives and real-time file copies (`ReadDirectoryChangesW`).
-   - **Admin PIN Temporary Approval** (10 / 30 / 60 min, PBKDF2-HMAC-SHA256 hashed + 5-fail lockout) with auto-relock and Windows `WriteProtect` integration when run as Administrator.
-   - Logs every copied file (**timestamp, drive, file name/path, file size, approval status & reason**) with one-click **CSV export**.
-4. **Always-On Hidden Canary Decoy Files & Sensitive Folder Exfiltration Correlation**
-   - Automatically places **invisible hidden decoy files** (`.pg_canary_aws_keys.env`, `.pg_canary_wallet_seed.txt`) inside Desktop and Documents. Normal users never see or touch them (0% false positives), while ransomware, stealers, or malicious AI worms that modify, encrypt, delete, or rename them trigger an **instant top-priority alert**. *(Toggle off anytime in the dashboard to auto-delete.)*
+3. **USB Drive & External SSD Control · Admin PIN Approval · Zero-Loss Transfer Audit (CSV)**
+   - Detects both classic USB flash drives (`DRIVE_REMOVABLE`) and **USB-C external SSDs/HDDs** (`DRIVE_FIXED` + `BusTypeUsb`) plus real-time file writes (`ReadDirectoryChangesW`).
+   - **Admin PIN Protection** (PBKDF2-HMAC-SHA256 hashed + 5-fail lockout): protects temporary USB approval (10 / 30 / 60 min) as well as high-risk tampering actions (disabling core monitors/canary, clearing audit logs, modifying allowlists, killing/blocking processes).
+   - Records **100% of copied files** (**timestamp, drive, file name/path, file size, approval status & reason**) independently of alert cooldowns, with one-click **CSV export**.
+4. **Hidden Canary Decoy Files & Sensitive Folder Exfiltration Correlation**
+   - Automatically places **hidden decoy files** (`.pg_canary_aws_keys.env`, `.pg_canary_wallet_seed.txt`) across watched folders to instantly catch **modify, encrypt, delete, or rename** actions by ransomware and destructive worms. *(Toggle off anytime to auto-delete; silent read-only file access is not triggered by Windows directory watchers.)*
    - Real-time monitoring (`ReadDirectoryChangesW`) of Desktop, Documents, `.ssh`, or custom folders for archive creation (`.zip`/`.7z`/`.rar`), credential/key changes (`.env`/`.pem`/`.key`), and mass edits.
    - Combines folder anomalies with outbound upload spikes and `GetProcessIoCounters` per-process I/O attribution.
-5. **External TCP/UDP · Office LAN Inbound · Exposed Dev/AI Ports (`0.0.0.0`) · Startup Tampering**
-   - Monitors public IP TCP/UDP connections, **inbound LAN connections from other office PCs** (RDP `3389`, SMB `445`, SSH `22`, WinRM `5985`, VNC `5900`), and `HKCU/HKLM Run` / `Startup` changes.
-   - **Exposed Dev/AI/DB Port Watch (`0.0.0.0` / `[::]`):** Alerts immediately if local Vite (`5173`), SGLang (`30000`), Ollama (`11434`), ComfyUI (`8188`), Node (`3000`), or DB servers are accidentally bound publicly instead of `127.0.0.1`, with one-click Force Kill.
-   - **Downloads Folder Real-Time Security Scanner:** Scans direct browser downloads (Chrome/Edge/Whale) within ~1 second — inspects **`.zip` archives in memory without extracting** (hidden `.exe`/scripts/AI hooks/droppers), **risky scripts**, and **Hugging Face Pickle models (`.pt`/`.ckpt`/`.pkl`)** before you open them.
+5. **External TCP/UDP · Office LAN Inbound · Exposed Ports (`0.0.0.0`) · Startup & Task Tampering · Downloads Scanner**
+   - Monitors public IP TCP/UDP connections, **inbound LAN connections from other office PCs** (RDP `3389`, SMB `445`, SSH `22`, WinRM `5985`, VNC `5900`), and Windows persistence (`HKCU/HKLM Run & RunOnce`, `WOW6432Node\Run`, `UserInitMprLogonScript`, Startup folders, and top-level user Scheduled Tasks).
+   - **Exposed Dev/AI/DB & Runtime Port Watch (`0.0.0.0` / `[::]`):** Alerts immediately if Vite (`5173`), SGLang (`30000`), Ollama (`11434`), ComfyUI (`8188`), Node (`3000`), DB servers, or arbitrary dev runtime listeners (`python`/`node`/`uvicorn`, etc.) bind publicly instead of `127.0.0.1`, with one-click Force Kill.
+   - **Downloads Folder Real-Time Security Scanner (`v3.3` parity):** Scans direct browser downloads (Chrome/Edge/Whale) in real time — streaming **`.zip` inspection without extracting** (ZIP-bomb safe, supports GitHub `repo-main/` prefixes, `.git/config`, AI hooks, and disguised executables), **magic-byte PE/ELF/Mach-O spoofing**, **MotW containers (`.iso`/`.img`/`.vhd`)**, **scripts (`.ps1`/`.py`/`.bat`/`.vbs`)**, **Trojan Source BiDi chars**, and **AI model RCE formats (`.pt`/`.ckpt`/`.pkl`/`.keras`/`.h5`/PyTorch `.bin`)**.
    - Optional **Microsoft Sysmon** log integration (`sysmon-privacy-config.xml`).
 6. **5 Languages Built-in**: Switch between `한국어`, `English`, `日本語`, `中文`, `Español` in the top header (syncs both dashboard and mini widget).
 
@@ -80,14 +80,14 @@
 
 ### Built-in Hardening
 - **Zero third-party dependencies** (Python stdlib + Windows APIs only).
-- **Automated Trivy CI Security Scan:** Every commit to `main` and every release EXE build is automatically scanned by **Aqua Security Trivy** (`vuln, secret, misconfig` — blocks release on any HIGH/CRITICAL finding) before packaging.
-- Localhost-only binding (`127.0.0.1`), `Host`/`Origin` DNS Rebinding defense, session-file CSRF token (`X-Guard-Token`), PBKDF2 PIN hashing + rate limit, Base64 PowerShell notifications, DOM XSS & CSV formula injection defenses.
+- **SHA-Pinned CI & Automated Trivy Security Scan:** All GitHub Actions are pinned to immutable 40-char commit SHAs, PyInstaller is version-pinned, and every push runs unit tests + **Aqua Security Trivy** (`vuln, secret, misconfig` — blocks release on HIGH/CRITICAL findings).
+- Localhost-only binding (`127.0.0.1`), `Host`/`Origin` DNS Rebinding defense, `Content-Security-Policy`, session-file CSRF token (`X-Guard-Token`), Admin PIN protection on high-risk endpoints + 5-fail lockout, Admin NTFS ACL lockdown on `data/`, strict foreground-browser UIA address bar verification, PID-reuse verification & security-process kill protection, DOM XSS & CSV formula injection defenses.
 
 ### Limitations (What This Tool Does NOT Replace)
 - **Not a replacement for Antivirus / Enterprise Kernel EDR**: Works best **alongside Windows Defender** as a privacy & behavior visibility layer for legitimate apps, AI tools, browsers, and USB transfers.
-- **User-mode (Ring 3) detection (1–2s)**: Alerts and lets you kill/block immediately after an event occurs rather than hooking the OS kernel beforehand.
-- **Read-only tiny exfiltration & HTTPS payload**: Cannot inspect encrypted HTTPS payloads or detect malware that silently reads a tiny file (<1 MB) without modifying/archiving it and exits in under 0.3 seconds.
-- **Admin privileges**: One-click Windows Firewall blocking and OS-level USB `WriteProtect` require running as Administrator; in standard user mode, Force Kill and real-time alert/audit logging still work fully.
+- **Same-privilege local attacker & Admin mode**: In standard user mode, malware running as the same Windows user can read/modify user-writable files or stop user processes. For office/shared PCs, run as Administrator (enables `data/` NTFS ACL lockdown, Windows Firewall blocking, and OS-level USB `WriteProtect`) and set an Admin PIN.
+- **Canary files & tiny/silent exfiltration**: Canary decoys catch modify/encrypt/delete/rename actions (ransomware/destructive worms), not silent read-only access. User-mode polling (1–2s) cannot inspect encrypted HTTPS payloads or catch low-and-slow (<20 MB/10s) or sub-0.3s short-lived connections without Microsoft Sysmon.
+- **Browser background tabs**: UIA verifies the active foreground browser tab's real address bar (blocking page `<input>` and non-browser window spoofing), but Windows UIA cannot distinguish a hidden background tab inside the same browser process.
 
 ## Run Tests
 
@@ -109,7 +109,7 @@ python -m unittest discover -s tests -v
 ## Standalone AI Agent Security Skill (`SKILL.md` Only — Win / macOS / Linux)
 
 Don't need the Windows desktop app, and only want the **AI coding agent preflight security skill**?  
-You can use **`external-repo-preflight-audit` (v3.2)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
+You can use **`external-repo-preflight-audit` (v3.3)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
 
 - **Direct file in this repo:** [`skills/external-repo-preflight-audit/SKILL.md`](skills/external-repo-preflight-audit/SKILL.md)
 - **Dedicated standalone repo:** https://github.com/kangyou04/ai-preflight-audit-skill

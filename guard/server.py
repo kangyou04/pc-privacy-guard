@@ -32,6 +32,7 @@ from .tray import (
 
 class GuardHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
     def __init__(
         self,
@@ -47,12 +48,14 @@ class GuardHTTPServer(ThreadingHTTPServer):
         self.csrf_token = secrets.token_urlsafe(24)
         self.pin_fail_count = 0
         self.pin_locked_until = 0.0
+        self.admin_unlocked_until = 0.0
         self.pin_lock = threading.Lock()
         super().__init__(server_address, GuardRequestHandler)
 
 
 class GuardRequestHandler(BaseHTTPRequestHandler):
     server: GuardHTTPServer  # type: ignore[assignment]
+    timeout = 10.0
 
     def log_message(self, format: str, *args: Any) -> None:
         # 콘솔 로그 노이즈 억제
@@ -62,6 +65,11 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        )
 
     def _is_valid_host(self) -> bool:
         """DNS Rebinding 방어: 로컬 루프백 Host 헤더만 허용한다."""
@@ -92,6 +100,44 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "Missing or invalid CSRF token"}, HTTPStatus.FORBIDDEN)
             return False
         return True
+
+    def _verify_admin_pin_if_set(self, data: dict[str, Any] | None = None) -> bool:
+        """관리자 PIN이 설정된 경우 고위험 변경 API(감시 끄기·로그 삭제·허용목록·강제종료)에 PIN 인증을 강제한다."""
+        if not self.server.storage.has_usb_admin_pin():
+            return True
+        now = time.time()
+        with self.server.pin_lock:
+            if now < self.server.admin_unlocked_until:
+                return True
+            if now < self.server.pin_locked_until:
+                wait = int(self.server.pin_locked_until - now) + 1
+                self._send_json(
+                    {"ok": False, "requires_pin": True, "error": f"PIN 오류가 누적되어 {wait}초간 잠겼습니다."},
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                )
+                return False
+            supplied = (self.headers.get("X-Admin-Pin") or "").strip()
+            if not supplied and isinstance(data, dict):
+                supplied = str(data.get("admin_pin", "")).strip()
+            if not supplied:
+                self._send_json(
+                    {"ok": False, "requires_pin": True, "error": "관리자 PIN 인증이 필요합니다."},
+                    HTTPStatus.FORBIDDEN,
+                )
+                return False
+            if not self.server.storage.verify_usb_admin_pin(supplied):
+                self.server.pin_fail_count += 1
+                if self.server.pin_fail_count >= 5:
+                    self.server.pin_locked_until = now + 60.0
+                    self.server.pin_fail_count = 0
+                self._send_json(
+                    {"ok": False, "requires_pin": True, "error": "관리자 PIN이 일치하지 않습니다."},
+                    HTTPStatus.FORBIDDEN,
+                )
+                return False
+            self.server.pin_fail_count = 0
+            self.server.admin_unlocked_until = now + 300.0
+            return True
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -190,7 +236,7 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/security":
-            base_dir = self.server.web_dir.parent
+            base_dir = self.server.engine.base_dir
             self._send_json(
                 {
                     "folders": self.server.storage.list_watched_folders(),
@@ -259,7 +305,38 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         data = self._read_json()
 
+        if path == "/api/admin/unlock":
+            pin = str(data.get("pin", "")).strip()
+            with self.server.pin_lock:
+                now = time.time()
+                if now < self.server.pin_locked_until:
+                    wait = int(self.server.pin_locked_until - now) + 1
+                    self._send_json(
+                        {"ok": False, "requires_pin": True, "error": f"PIN 오류가 누적되어 {wait}초간 잠겼습니다."},
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                    )
+                    return
+                if not self.server.storage.has_usb_admin_pin():
+                    self._send_json({"ok": True, "unlocked_sec": 300})
+                    return
+                if not self.server.storage.verify_usb_admin_pin(pin):
+                    self.server.pin_fail_count += 1
+                    if self.server.pin_fail_count >= 5:
+                        self.server.pin_locked_until = now + 60.0
+                        self.server.pin_fail_count = 0
+                    self._send_json(
+                        {"ok": False, "requires_pin": True, "error": "관리자 PIN이 일치하지 않습니다."},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
+                self.server.pin_fail_count = 0
+                self.server.admin_unlocked_until = now + 300.0
+            self._send_json({"ok": True, "unlocked_sec": 300, "message": "관리자 잠금을 5분간 해제했습니다."})
+            return
+
         if path == "/api/allowlist/apps":
+            if not self._verify_admin_pin_if_set(data):
+                return
             try:
                 row = self.server.storage.upsert_allowed_app(
                     name=str(data.get("name", "")),
@@ -275,6 +352,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/allowlist/webs":
+            if not self._verify_admin_pin_if_set(data):
+                return
             try:
                 row = self.server.storage.upsert_allowed_web(
                     domain=str(data.get("domain", "")),
@@ -289,6 +368,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/allowlist/lan-ips":
+            if not self._verify_admin_pin_if_set(data):
+                return
             try:
                 row = self.server.storage.upsert_allowed_lan_ip(
                     ip=str(data.get("ip", "")),
@@ -387,6 +468,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/usb/transfers/clear":
+            if not self._verify_admin_pin_if_set(data):
+                return
             self.server.storage.clear_usb_transfers()
             self._send_json({"ok": True})
             return
@@ -397,20 +480,21 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
                     path=str(data.get("path", "")),
                     label=str(data.get("label", "")),
                 )
+                self.server.engine.sync_canary_decoys()
                 self._send_json({"ok": True, "item": row})
             except ValueError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/desktop/widget":
-            base_dir = self.server.web_dir.parent
+            base_dir = self.server.engine.base_dir
             port = self.server.server_address[1]
             res = launch_widget_process(base_dir, url=f"http://127.0.0.1:{port}")
             self._send_json(res, HTTPStatus.OK if res["ok"] else HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/desktop/tray":
-            base_dir = self.server.web_dir.parent
+            base_dir = self.server.engine.base_dir
             port = self.server.server_address[1]
             show_balloon = bool(data.get("balloon", False))
             proc = launch_tray_icon_process(
@@ -428,7 +512,7 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/desktop/autostart":
-            base_dir = self.server.web_dir.parent
+            base_dir = self.server.engine.base_dir
             enabled = bool(data.get("enabled", False))
             with_widget = bool(data.get("with_widget", True))
             res = set_autostart(enabled, base_dir / "app.py", with_widget=with_widget)
@@ -443,6 +527,20 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/settings":
+            security_toggle_keys = {
+                "monitor_mic",
+                "monitor_camera",
+                "monitor_network",
+                "monitor_files",
+                "monitor_startup",
+                "monitor_downloads",
+                "canary_enabled",
+            }
+            disabling_guard = any(
+                k in security_toggle_keys and str(v).strip() == "0" for k, v in data.items()
+            )
+            if disabling_guard and not self._verify_admin_pin_if_set(data):
+                return
             updated = self.server.storage.update_settings(data, allow_internal=False)
             if "canary_enabled" in data:
                 self.server.engine.sync_canary_decoys()
@@ -450,11 +548,15 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/events/clear":
+            if not self._verify_admin_pin_if_set(data):
+                return
             self.server.storage.clear_events()
             self._send_json({"ok": True})
             return
 
         if path == "/api/actions/block-firewall":
+            if not self._verify_admin_pin_if_set(data):
+                return
             proc_path = str(data.get("process_path", ""))
             proc_name = str(data.get("process_name", ""))
             res = block_app_outbound_firewall(proc_path, proc_name)
@@ -469,6 +571,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/actions/kill-process":
+            if not self._verify_admin_pin_if_set(data):
+                return
             try:
                 pid = int(data.get("pid", 0) or 0)
             except (TypeError, ValueError):
@@ -495,6 +599,8 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         if not self._verify_mutation_auth():
             return
+        if not self._verify_admin_pin_if_set():
+            return
         parsed = urlparse(self.path)
         parts = [p for p in parsed.path.split("/") if p]
         # /api/allowlist/apps/<id> 또는 /api/allowlist/webs/<id>
@@ -514,7 +620,13 @@ class GuardRequestHandler(BaseHTTPRequestHandler):
                 return
 
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "folders" and parts[2].isdigit():
-            ok = self.server.storage.delete_watched_folder(int(parts[2]))
+            fid = int(parts[2])
+            removed_paths = [
+                f["path"] for f in self.server.storage.list_watched_folders() if int(f["id"]) == fid
+            ]
+            ok = self.server.storage.delete_watched_folder(fid)
+            if ok and removed_paths:
+                self.server.engine.canary_manager.remove_all(removed_paths)
             self._send_json({"ok": ok})
             return
 

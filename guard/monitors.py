@@ -216,8 +216,44 @@ def extract_domain_from_title_or_url(text: str) -> str:
     return ""
 
 
+def parse_browser_context_output(
+    stdout: str,
+    *,
+    browser_processes: set[str] = BROWSER_PROCESSES,
+) -> tuple[str, bool, str]:
+    """PowerShell UIAutomation 출력에서 (domain, verified_from_url, window_title)를 엄격 파싱한다.
+
+    보안 불변식:
+    - 포그라운드 창 소유 프로세스가 실제 브라우저(BROWSER_PROCESSES)가 아니면 verified=False
+    - 웹페이지 본문(ControlType::Document) 내부 <input>에서 읽은 값은 절대 verified=True 불가
+    """
+    proc_name = ""
+    title = ""
+    url = ""
+    is_doc_child = False
+    for line in (stdout or "").splitlines():
+        if line.startswith("PROC="):
+            proc_name = line[5:].strip().lower()
+        elif line.startswith("TITLE="):
+            title = line[6:].strip()
+        elif line.startswith("URL="):
+            url = line[4:].strip()
+        elif line.startswith("IS_DOC_CHILD="):
+            is_doc_child = line[13:].strip() == "1"
+
+    if proc_name not in browser_processes:
+        return ("", False, "")
+
+    url_domain = extract_domain_from_url_only(url)
+    if url_domain and not is_doc_child:
+        return (url_domain, True, title)
+
+    hint_domain = extract_domain_from_title_or_url(title)
+    return (hint_domain, False, title)
+
+
 class BrowserContextResolver:
-    """브라우저가 마이크/카메라를 쓸 때 현재 활성 탭의 URL/제목을 조회한다."""
+    """브라우저가 마이크/카메라를 쓸 때 현재 활성 탭의 실제 주소창 URL/제목을 조회한다."""
 
     def __init__(self) -> None:
         self._last_check = 0.0
@@ -239,38 +275,72 @@ using System.Text;
 public class WinFg {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 }
 "@
 $hwnd = [WinFg]::GetForegroundWindow()
+$fgPid = [uint32]0
+[void][WinFg]::GetWindowThreadProcessId($hwnd, [ref]$fgPid)
+$procName = ""
+try {
+    $p = Get-Process -Id $fgPid -ErrorAction SilentlyContinue
+    if ($p) { $procName = ($p.ProcessName + ".exe").ToLower() }
+} catch {}
+$browsers = @('chrome.exe','msedge.exe','brave.exe','whale.exe','firefox.exe','opera.exe','vivaldi.exe','arc.exe')
 $sb = New-Object System.Text.StringBuilder 512
 [void][WinFg]::GetWindowText($hwnd, $sb, 512)
 $title = $sb.ToString()
 $url = ""
-try {
-    $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-    if ($el -ne $null) {
-        $cond = New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-            [System.Windows.Automation.ControlType]::Edit
-        )
-        $edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-        foreach ($e in $edits) {
-            try {
-                $vp = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-                $val = $vp.Current.Value
-                if ($val -and ($val -match '\.' -or $val -match '^https?://')) {
-                    $url = $val
-                    break
-                }
-            } catch {}
+$isDocChild = "0"
+if ($browsers -contains $procName) {
+    try {
+        $el = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        if ($el -ne $null) {
+            $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+            $cond = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Edit
+            )
+            $edits = $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            foreach ($e in $edits) {
+                try {
+                    # 웹 본문(ControlType::Document) 내부 <input> 스푸핑 제외
+                    $cur = $walker.GetParent($e)
+                    $inDoc = $false
+                    $depth = 0
+                    while ($cur -ne $null -and $depth -lt 20) {
+                        if ($cur.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document) {
+                            $inDoc = $true
+                            break
+                        }
+                        if ($cur -eq $el) { break }
+                        $cur = $walker.GetParent($cur)
+                        $depth++
+                    }
+                    if ($inDoc) { continue }
+                    $ename = [string]$e.Current.Name
+                    $eak = [string]$e.Current.AccessKey
+                    $eaid = [string]$e.Current.AutomationId
+                    $isAddrBar = ($eak -match 'Ctrl\+L') -or ($eaid -match 'urlbar|address|omnibox|view_1022') -or ($ename -match '(?i)address|search bar|주소|검색창|アドレス|地址|direcci')
+                    if (-not $isAddrBar) { continue }
+                    $vp = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                    $val = $vp.Current.Value
+                    if ($val -and ($val -match '\.' -or $val -match '^https?://')) {
+                        $url = $val
+                        $isDocChild = "0"
+                        break
+                    }
+                } catch {}
+            }
         }
-    }
-} catch {}
+    } catch {}
+}
+Write-Output ("PROC=" + $procName)
 Write-Output ("TITLE=" + $title)
 Write-Output ("URL=" + $url)
+Write-Output ("IS_DOC_CHILD=" + $isDocChild)
 """
-        title = ""
-        url = ""
+        stdout = ""
         try:
             proc = subprocess.run(
                 [
@@ -289,21 +359,11 @@ Write-Output ("URL=" + $url)
                 timeout=3,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            for line in (proc.stdout or "").splitlines():
-                if line.startswith("TITLE="):
-                    title = line[6:].strip()
-                elif line.startswith("URL="):
-                    url = line[4:].strip()
+            stdout = proc.stdout or ""
         except Exception:
             pass
 
-        url_domain = extract_domain_from_url_only(url)
-        if url_domain:
-            self._cached = (url_domain, True, title)
-        else:
-            # 창 제목 추정은 UI 표시용으로만 제공(verified=False -> 자동 허용 우회 불가)
-            hint_domain = extract_domain_from_title_or_url(title)
-            self._cached = (hint_domain, False, title)
+        self._cached = parse_browser_context_output(stdout)
         self._last_check = now
         return self._cached
 
@@ -543,12 +603,33 @@ EXPOSED_DEV_AI_PORTS: dict[int, str] = {
 }
 
 
+DEV_RUNTIME_PROCS = {
+    "python.exe",
+    "pythonw.exe",
+    "python3.exe",
+    "node.exe",
+    "deno.exe",
+    "bun.exe",
+    "ruby.exe",
+    "php.exe",
+    "java.exe",
+    "javaw.exe",
+    "ollama.exe",
+    "uvicorn.exe",
+    "caddy.exe",
+    "nginx.exe",
+    "httpd.exe",
+    "go.exe",
+    "cargo.exe",
+}
+
+
 def parse_exposed_listening_ports(
     stdout: str,
     *,
     proc_map: dict[int, str],
 ) -> list[NetworkConnection]:
-    """netstat -ano 출력에서 0.0.0.0 또는 [::]로 외부 개방된 개발·AI·DB LISTENING 포트를 추출한다."""
+    """netstat -ano 출력에서 0.0.0.0 또는 [::]로 외부 개방된 개발·AI·DB 및 임의 개발 런타임 LISTENING 포트를 추출한다."""
     exposed: list[NetworkConnection] = []
     seen: set[str] = set()
     for raw_line in stdout.splitlines():
@@ -559,14 +640,21 @@ def parse_exposed_listening_ports(
         if state.upper() != "LISTENING" or not pid_str.isdigit():
             continue
         local_ip, local_port = _split_endpoint(local_ep)
-        if local_port not in EXPOSED_DEV_AI_PORTS:
-            continue
         if local_ip not in ("0.0.0.0", "::", "[::]"):
             continue
         pid = int(pid_str)
         if pid <= 4:
             continue
         proc_name = proc_map.get(pid, f"pid-{pid}")
+        if local_port in EXPOSED_DEV_AI_PORTS:
+            svc_label = EXPOSED_DEV_AI_PORTS[local_port]
+        elif (
+            proc_name in DEV_RUNTIME_PROCS
+            and 1024 <= local_port < 49152
+        ):
+            svc_label = f"Exposed Runtime (:{local_port})"
+        else:
+            continue
         bind_host = "[::]" if ":" in local_ip else "0.0.0.0"
         dedup = f"EXPOSED:{pid}:{bind_host}:{local_port}"
         if dedup in seen:
@@ -579,7 +667,7 @@ def parse_exposed_listening_ports(
                 local_addr=local_ep,
                 remote_ip=bind_host,
                 remote_port=local_port,
-                remote_host=EXPOSED_DEV_AI_PORTS[local_port],
+                remote_host=svc_label,
                 state="EXPOSED_LISTEN",
                 proto="TCP",
             )
