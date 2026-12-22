@@ -1,9 +1,9 @@
 ---
 name: external-repo-preflight-audit
-description: Run a read-only supply-chain security preflight BEFORE cloning, downloading, installing, or opening any external GitHub repo, ZIP, third-party SKILL.md/MCP/plugin, prompt file, or Hugging Face model/dataset/space. Use whenever the user says download, clone, install, run, or apply something external (다운받아, 클론해, 설치해, 실행해, 적용해). Detects AI Hulud style auto-run hooks, fake-skill download-and-execute droppers, hidden-Unicode prompt injection, malicious git config/hooks, npm install scripts, disguised binaries, and Hugging Face pickle / trust_remote_code / chat_template risks.
+description: Run a read-only supply-chain security preflight BEFORE cloning, downloading, installing, or opening any external GitHub repo, ZIP, third-party SKILL.md/MCP/plugin, prompt file, or Hugging Face model/dataset/space. Use whenever the user says download, clone, install, run, or apply something external (다운받아, 클론해, 설치해, 실행해, 적용해). Detects AI Hulud style auto-run hooks, fake-skill download-and-execute droppers, hidden-Unicode prompt injection, malicious git config/hooks/submodules, VS Code workspace hijacks, npm install scripts, symlink escapes, disguised binaries, and Hugging Face pickle / Keras / trust_remote_code / chat_template SSTI risks.
 ---
 
-# External Repo Preflight Audit v3.2
+# External Repo Preflight Audit v3.3
 
 Read-only checks that run **before** an agent clones, installs, opens, or executes anything external.
 외부 저장소·스킬·모델을 **받거나 열거나 설치하기 전에** 읽기 전용으로 먼저 실행한다.
@@ -16,13 +16,13 @@ Always call it by absolute path — the agent's working directory is usually the
 Python 3.10+ standard library only. Use `python3` on Linux/macOS.
 
 ```bash
-# GitHub: metadata + recursive tree + in-memory content checks of high-risk files (no clone, no disk write)
+# GitHub: metadata + recursive tree + in-memory checks of high-risk files & hook-referenced scripts (no clone, no disk write)
 python "<SKILL_DIR>/scripts/preflight_audit.py" --github OWNER/REPO
 
-# Hugging Face: Hub metadata + config/tokenizer JSON only (weights are never downloaded)
+# Hugging Face: Hub metadata + config/processor/tokenizer JSON & Jinja templates only (weights are never downloaded)
 python "<SKILL_DIR>/scripts/preflight_audit.py" --hf OWNER/REPO --hf-kind models
 
-# Local folder or extracted ZIP (read-only)
+# Local folder or extracted ZIP (read-only; never follows symlinks outside root)
 python "<SKILL_DIR>/scripts/preflight_audit.py" --path "<TARGET_DIR>"
 ```
 
@@ -31,18 +31,18 @@ Exit codes: `0` = pass, `2` = blocking findings, `1` = error.
 
 ## 2. What it checks
 
-- **Auto-run on open/clone:** `.vscode/tasks.json` `runOn: folderOpen`, `.claude`/`.gemini`/`.codex` settings `hooks`, `.devcontainer` `initializeCommand` (host) and container lifecycle commands, `.github/setup.js` (AI Hulud), `.husky/`, workflows.
-- **Git:** `.git/config` parsed as INI (`core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.gitProxy`, custom filter drivers, shell credential helpers, includes) and active `.git/hooks/*` shipped in archives.
-- **Agent instruction files:** `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `copilot-instructions.md` — download-and-execute one-liners (PowerShell, shell pipes, encoded commands, known fake-skill hosting domains), chat-webhook exfiltration, forced affiliate/referral links.
+- **Auto-run on open/clone:** `.vscode/tasks.json` `runOn: folderOpen`, `.vscode/settings.json` (`task.allowAutomaticTasks`, terminal env injection such as preload/startup variables, workspace interpreter/server binary hijacks), `.claude`/`.gemini`/`.codex` settings `hooks`, `.devcontainer` `initializeCommand` (host) and container lifecycle commands, `.github/setup.js` (AI Hulud), `.husky/`, workflows.
+- **Git & Submodules:** `.git/config` parsed as INI (`core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.gitProxy`, custom filter drivers, shell credential helpers, includes), `.gitmodules` (`update = !...` command execution, option-injection URLs, path traversal), and active `.git/hooks/*` shipped in archives.
+- **Agent instruction files:** `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.github/prompts/*.prompt.md` — download-and-execute cradles (PowerShell pipes/subexpressions/WebClient/short encoded flags, multi-line shell/interpreter pipes, base64-to-shell pipes, known fake-skill domains), chat-webhook exfiltration, forced affiliate/referral links.
 - **Hidden Unicode:** any BiDi/Tag control character (Trojan Source); 3+ zero-width characters (emoji ZWJ sequences are ignored).
 - **MCP:** `.mcp.json` / `mcp.json` launch commands (shells, downloaders, `npx`/`uvx` package execution, remote endpoints).
-- **Packages:** npm `preinstall/install/postinstall/prepare` scripts, URL/git/tarball dependencies, non-PyPI `--index-url`, non-npmjs `.npmrc` registries.
-- **Source code:** browser/wallet/SSH/AWS credential paths, obfuscation, `trust_remote_code=True`, pickle/torch.load without `weights_only=True`, droppers inside code. Files under `tests/` are reported one level lower, never hidden.
-- **Binaries:** executables by extension **and** by magic bytes (PE/ELF/Mach-O), including disguised ones (e.g. a PE file named `model.dat`).
-- **Hugging Face:** pickle-only weights (HIGH) vs pickle with safetensors/gguf alternative (WARN), custom `.py`, `auto_map`, `chat_template` Jinja2 SSTI, executables, disabled repos.
+- **Packages & Hook-referenced scripts:** npm `preinstall/install/postinstall/prepare` scripts (plus automatic in-memory inspection of local scripts they invoke in `--github` mode), URL/git/tarball dependencies, non-PyPI `--index-url`, non-npmjs `.npmrc` registries.
+- **Source code & Pre-built bundles (`dist/`/`build/`):** browser/wallet/SSH/AWS credential access, obfuscation, `trust_remote_code=True`, pickle/torch.load without `weights_only=True`, droppers inside code. Inert fixture strings under `tests/` are downgraded one level, whereas active execution, obfuscation, and credential-file reads inside `tests/` remain blocking.
+- **Binaries & Symlinks:** executables by extension **and** by magic bytes (PE/ELF/Mach-O) including disguised files, precompiled `.pyc` committed remotely, and symlinks pointing outside the target root (flagged `CRITICAL` without opening host files).
+- **Hugging Face:** pickle-only and Keras/HDF5 (`.keras`/`.h5` Lambda layer) weights (`HIGH`) vs safe `.safetensors`/`.gguf` alternative (`WARN`), custom `.py`, `auto_map` across `config.json` and processor configs, `chat_template` Jinja2 SSTI (including standalone `.jinja` files), executables, disabled repos.
 
 Only byte-identical copies of this tool (SHA-256 verified) are skipped; files that merely mention this tool's name or reuse its paths are fully scanned.
-This file deliberately avoids quoting literal attack strings so that other scanners (or older versions of this tool) do not mistake it for an injected skill.
+This file deliberately avoids quoting literal attack strings so that other scanners do not mistake it for an injected skill.
 
 ## 3. Decision rules
 
