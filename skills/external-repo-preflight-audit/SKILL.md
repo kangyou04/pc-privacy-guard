@@ -3,7 +3,7 @@ name: external-repo-preflight-audit
 description: Run a read-only supply-chain security preflight BEFORE cloning, downloading, installing, or opening any external GitHub repo, ZIP, third-party SKILL.md/MCP/plugin, prompt file, or Hugging Face model/dataset/space. Use whenever the user says download, clone, install, run, or apply something external (다운받아, 클론해, 설치해, 실행해, 적용해). Detects AI Hulud style auto-run hooks, fake-skill download-and-execute droppers, hidden-Unicode prompt injection, UTF-8 BOM/UTF-16/NUL parser evasions, malicious git config/includes/hooks/submodules, VS Code/Codex/MCP/direnv/pyproject hijacks, npm install scripts, local/remote symlink escapes, disguised binaries, and Hugging Face pickle / Keras / trust_remote_code / chat_template SSTI risks.
 ---
 
-# External Repo Preflight Audit v3.7
+# External Repo Preflight Audit v3.8
 
 Read-only checks that run **before** an agent clones, installs, opens, or executes anything external.
 외부 저장소·스킬·모델을 **받거나 열거나 설치하기 전에** 읽기 전용으로 먼저 실행한다.
