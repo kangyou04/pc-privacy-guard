@@ -109,7 +109,7 @@ python -m unittest discover -s tests -v
 ## Standalone AI Agent Security Skill (`SKILL.md` Only — Win / macOS / Linux)
 
 Don't need the Windows desktop app, and only want the **AI coding agent preflight security skill**?  
-You can use **`external-repo-preflight-audit` (v3)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
+You can use **`external-repo-preflight-audit` (v3.2)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
 
 - **Direct file in this repo:** [`skills/external-repo-preflight-audit/SKILL.md`](skills/external-repo-preflight-audit/SKILL.md)
 - **Dedicated standalone repo:** https://github.com/kangyou04/ai-preflight-audit-skill
@@ -126,5 +126,5 @@ You can use **`external-repo-preflight-audit` (v3)** standalone in **Antigravity
 | **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
 | **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
 | **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
-| **Cursor** | `<your-project>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Cursor** | `<your-project>/.cursor/rules/external-repo-preflight-audit.mdc` |
 | **Gemini CLI** | `~/.gemini/skills/external-repo-preflight-audit/SKILL.md` |

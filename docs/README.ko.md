@@ -118,7 +118,7 @@ Windows 설치형 프로그램(`PCPrivacyGuard.exe`)은 필요 없고, **AI 코�
 | **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
 | **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
 | **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
-| **Cursor** | `<프로젝트 폴더>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Cursor** | `<프로젝트 폴더>/.cursor/rules/external-repo-preflight-audit.mdc` |
 | **Gemini CLI** | `~/.gemini/skills/external-repo-preflight-audit/SKILL.md` |
 
 **사용 팁:** AI에게 *"이 GitHub 저장소(또는 Hugging Face 모델) 받기 전에 `external-repo-preflight-audit` 스킬부터 돌려줘. 이상한 게 있으면 바로 멈추고 알려줘."*라고 지시하면 됩니다. *(크롬·웨일에서 직접 내려받는 파일은 이 `PC Privacy Guard` 앱의 `Downloads` 실시간 스캔이 대신 잡아줍니다.)*

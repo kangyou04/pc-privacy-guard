@@ -87,4 +87,4 @@ Si no necesitas la app de Windows y solo quieres la **skill de auditoría previa
 | **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
 | **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
 | **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
-| **Cursor** | `<tu-proyecto>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Cursor** | `<tu-proyecto>/.cursor/rules/external-repo-preflight-audit.mdc` |

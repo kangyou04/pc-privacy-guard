@@ -87,4 +87,4 @@ Windows アプリ本体が不要で、**AI コーディングツール用の事�
 | **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
 | **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
 | **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
-| **Cursor** | `<project>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Cursor** | `<project>/.cursor/rules/external-repo-preflight-audit.mdc` |

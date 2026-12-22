@@ -87,4 +87,4 @@
 | **Antigravity** | `~/.gemini/config/skills/external-repo-preflight-audit/SKILL.md` |
 | **Codex** | `~/.codex/skills/external-repo-preflight-audit/SKILL.md` |
 | **Claude Code** | `~/.claude/skills/external-repo-preflight-audit/SKILL.md` |
-| **Cursor** | `<项目目录>/.cursor/rules/external-repo-preflight-audit.md` |
+| **Cursor** | `<项目目录>/.cursor/rules/external-repo-preflight-audit.mdc` |
