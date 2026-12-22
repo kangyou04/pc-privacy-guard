@@ -721,16 +721,34 @@ def inspect_file_content(rel_path: str, txt: str, category: str | None = None) -
     return results
 
 
+def _strip_win_prefix(raw: str) -> str:
+    if raw.startswith(("\\\\?\\UNC\\", "\\??\\UNC\\")):
+        return "\\\\" + raw[8:]
+    if raw.startswith(("\\\\?\\", "\\??\\")):
+        return raw[4:]
+    return raw
+
+
+def _is_within_root(target_path: Path, root_real: Path) -> bool:
+    t_str = os.path.normcase(os.path.normpath(_strip_win_prefix(str(target_path))))
+    r_str = os.path.normcase(os.path.normpath(_strip_win_prefix(str(root_real))))
+    try:
+        return os.path.commonpath([r_str, t_str]) == r_str
+    except ValueError:
+        return False
+
+
 def _check_symlink(entry: Path, rel: str, root_real: Path) -> dict[str, str]:
     try:
         link_raw = os.readlink(entry)
     except OSError as exc:
         return _finding("WARN", "symlink_unreadable", rel, f"Could not inspect symlink target: {exc}")
-    cand = Path(link_raw)
-    target_real = (cand if cand.is_absolute() else (entry.parent / cand)).resolve(strict=False)
-    if not target_real.is_relative_to(root_real):
-        return _finding("CRITICAL", "symlink_escape", rel, f"Symlink points outside target root -> {link_raw[:120]}")
-    return _finding("WARN", "symlink_internal", rel, f"Internal symlink (not followed) -> {link_raw[:120]}")
+    clean_link = _strip_win_prefix(link_raw)
+    cand = Path(clean_link)
+    target_real = (cand if cand.is_absolute() else (entry.parent.resolve(strict=False) / cand)).resolve(strict=False)
+    if not _is_within_root(target_real, root_real):
+        return _finding("CRITICAL", "symlink_escape", rel, f"Symlink points outside target root -> {clean_link[:120]}")
+    return _finding("WARN", "symlink_internal", rel, f"Internal symlink (not followed) -> {clean_link[:120]}")
 
 
 def scan_local_path(root: Path) -> dict[str, Any]:
