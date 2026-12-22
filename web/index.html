@@ -824,6 +824,7 @@
               <option value="lan_inbound" data-i18n="opt_lan">사내망(LAN) 접속</option>
               <option value="exposed_port" data-i18n="opt_exposed">외부 개방(0.0.0.0) 포트</option>
               <option value="download" data-i18n="opt_download">다운로드 보안 스캔</option>
+              <option value="ioc" data-i18n="opt_ioc">인포스틸러 IoC / hosts</option>
               <option value="file" data-i18n="opt_file">민감 폴더</option>
               <option value="startup" data-i18n="opt_startup">시작프로그램</option>
               <option value="mic" data-i18n="w_mic">마이크</option>
@@ -998,6 +999,7 @@
         msg_downloads_on: 'Downloads 폴더 실시간 보안 스캔을 켰습니다.',
         msg_downloads_off: 'Downloads 폴더 실시간 보안 스캔을 껐습니다.',
         opt_download: '다운로드 보안 스캔',
+        opt_ioc: '인포스틸러 IoC / hosts',
       },
       en: {
         btn_widget: 'Open Mini Widget', btn_tray: 'Pin Tray Icon', toast_label: 'Windows Toast Alerts',
@@ -1096,6 +1098,7 @@
         msg_downloads_on: 'Downloads folder real-time scan enabled.',
         msg_downloads_off: 'Downloads folder real-time scan disabled.',
         opt_download: 'Download Scan',
+        opt_ioc: 'Infostealer IoC / hosts',
       },
       ja: {
         btn_widget: 'ミニウィジェット', btn_tray: 'トレイに配置', toast_label: 'Windows 通知ポップアップ',
@@ -1194,6 +1197,7 @@
         msg_downloads_on: 'Downloads フォルダのリアルタイム検査を有効にしました。',
         msg_downloads_off: 'Downloads フォルダのリアルタイム検査をオフにしました。',
         opt_download: 'ダウンロード検査',
+        opt_ioc: 'IoC / hosts改ざん',
       },
       zh: {
         btn_widget: '打开悬浮小组件', btn_tray: '放置托盘图标', toast_label: 'Windows 弹窗通知',
@@ -1292,6 +1296,7 @@
         msg_downloads_on: '已开启 Downloads 下载目录实时安全扫描。',
         msg_downloads_off: '已关闭 Downloads 下载目录实时安全扫描。',
         opt_download: '下载安全扫描',
+        opt_ioc: '窃密IoC / hosts篡改',
       },
       es: {
         btn_widget: 'Abrir Mini Widget', btn_tray: 'Icono en Bandeja', toast_label: 'Alertas de Windows',
@@ -1390,6 +1395,7 @@
         msg_downloads_on: 'Escaneo en tiempo real de Descargas activado.',
         msg_downloads_off: 'Escaneo en tiempo real de Descargas desactivado.',
         opt_download: 'Escaneo de Descargas',
+        opt_ioc: 'IoC / Cambio hosts',
       }
     };
     let currentLang = 'ko';
@@ -2291,7 +2297,7 @@
         </tbody></table>` : `<div class="empty">${t('empty_events')}</div>`;
 
       // Recent unallowed alerts card on Live tab
-      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound', 'canary', 'exposed_port', 'download']);
+      const alertCats = new Set(['mic', 'camera', 'exfiltration', 'file', 'startup', 'usb', 'lan_inbound', 'canary', 'exposed_port', 'download', 'ioc']);
       const alerts = list.filter(e => !e.suppressed && alertCats.has(e.category)).slice(0, 10);
       const alertBox = document.getElementById('recent-alerts-container');
       alertBox.innerHTML = alerts.length ? `<table>

@@ -878,7 +878,7 @@ class CanaryDecoyManager:
 # --- Downloads Folder Real-Time Security Scanner (v3.3 parity) ---
 _DL_TEMP_EXTS = {".crdownload", ".tmp", ".part", ".download", ".partial", ".opdownload"}
 _DL_EXEC_EXTS = {".exe", ".msi"}
-_DL_CONTAINER_EXTS = {".iso", ".img", ".vhd", ".vhdx", ".cab", ".chm", ".one"}
+_DL_CONTAINER_EXTS = {".iso", ".img", ".vhd", ".vhdx", ".cab", ".chm", ".one", ".docm", ".xlsm", ".pptm"}
 _DL_HIGH_RISK_SCRIPT_EXTS = {
     ".vbs", ".vbe", ".scr", ".lnk", ".ps1", ".psm1", ".bat", ".cmd",
     ".hta", ".js", ".jse", ".wsf", ".py", ".pyw", ".sh", ".com", ".pif", ".msc", ".reg",
@@ -918,6 +918,9 @@ _DL_DROPPER_PAT = re.compile(
     r"eval\s*\(\s*atob|eval\s*\(\s*Buffer\.from|exec\s*\(\s*compile|exec\s*\(\s*base64|"
     r"link\.coupang\.com|coupa\.ng|배너\s*고정|누락\s*금지|추천인\s*코드|"
     r"trust_remote_code\s*=\s*True|"
+    r"(?:^|\n)\s*Action-Required\s*:|"
+    r"\bPRESET_GRAMMAR\b|inflateRawSync|runInThisContext|\bOpenClawCLI\b|"
+    r"0x999941b74f6bbc921d5174a5b29911562cd2d7cf|\bm1xed\.onl\b|\bfruit9\.wiki\b|\bfl4vour\.onl\b|"
     r"(?:^|\n)\s*(?:fsmonitor|hooksPath|sshCommand|gitProxy)\s*=|"
     r"core\.fsmonitor|core\.hooksPath|core\.sshCommand)",
     re.I,
@@ -1003,6 +1006,17 @@ def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
             reasons=["FILENAME_BIDI_SPOOF"],
         )
 
+    # 0-a) 알려진 인포스틸러(LeaderboardCoup 등) 고정 페이로드 파일명 즉시 경보
+    if name.lower() in KNOWN_MALWARE_ARTIFACTS:
+        return DownloadAlert(
+            kind="download_malware_ioc",
+            file_path=str(fp),
+            file_name=name,
+            detail=f"[악성 인포스틸러 IoC 감지] {name} — LeaderboardCoup 캠페인으로 알려진 악성 파일명입니다. 즉시 삭제하세요",
+            severity="alert",
+            reasons=[f"malware_ioc:{name.lower()}"],
+        )
+
     # 0-b) 단독 파일 매직 바이트 선검사 (확장자 위장 PE/ELF/Mach-O 탐지)
     try:
         with fp.open("rb") as fh:
@@ -1039,6 +1053,10 @@ def inspect_downloaded_file(file_path: str) -> DownloadAlert | None:
                     inner_ext = Path(inner_name).suffix
                     if _DL_BIDI_TAG_PAT.search(inner_name):
                         reasons.append(f"rlo:{inner_name[:30]}")
+                    if inner_name in KNOWN_MALWARE_ARTIFACTS:
+                        reasons.append(f"malware_ioc:{inner_name}")
+                    elif inner_name == "vbaproject.bin":
+                        reasons.append("office_vba_macro")
                     if inner_ext in _DL_ZIP_EXEC_EXTS:
                         reasons.append(f"exec:{Path(inner).name}")
                     elif inner_ext in _DL_PICKLE_EXTS or inner_ext in _DL_KERAS_EXTS:
@@ -1220,3 +1238,181 @@ class DownloadGuardMonitor:
                     self._pending.clear()
                     return out
         return []
+
+
+# --- Runtime Infostealer IoC & Windows hosts Tampering Monitor ---
+KNOWN_MALWARE_PROCESSES = frozenset(
+    (
+        "dxgibudget.exe",
+        "icmhost.exe",
+    )
+)
+KNOWN_MALWARE_ARTIFACTS = frozenset(
+    (
+        "dxgibudget.exe",
+        "icmhost.exe",
+        "matrix-cache.bin",
+    )
+)
+
+
+@dataclass
+class IocAlert:
+    kind: str           # malware_process | malware_artifact | hosts_tampered
+    process_name: str
+    target: str
+    detail: str
+    severity: str = "alert"
+
+
+def parse_hosts_entries(text: str) -> set[str]:
+    """Windows hosts 파일에서 주석과 빈 줄을 제외한 정규화된 활성 매핑 집합을 반환한다."""
+    entries: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            entries.add(" ".join(parts).lower())
+    return entries
+
+
+class RuntimeIocAndHostsMonitor:
+    """알려진 인포스틸러 프로세스/아티팩트(LeaderboardCoup 등)와 Windows hosts 파일 무단 변조를 실시간 감시한다."""
+
+    def __init__(
+        self,
+        hosts_path: str | Path | None = None,
+        localappdata: str | Path | None = None,
+    ) -> None:
+        if hosts_path is not None:
+            self.hosts_path = Path(hosts_path)
+        else:
+            sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+            self.hosts_path = Path(sys_root) / "System32" / "drivers" / "etc" / "hosts"
+        if localappdata is not None:
+            self.localappdata: Path | None = Path(localappdata)
+        else:
+            la = os.environ.get("LOCALAPPDATA", "")
+            self.localappdata = Path(la) if la else None
+
+        self._hosts_baseline_exists: bool | None = None
+        self._hosts_baseline_entries: set[str] | None = None
+        self._alerted_pids: set[tuple[int, str]] = set()
+        self._alerted_artifacts: set[str] = set()
+
+    def scan_processes(self, proc_map: dict[int, str]) -> list[IocAlert]:
+        alerts: list[IocAlert] = []
+        live_keys: set[tuple[int, str]] = set()
+        for pid, raw_name in proc_map.items():
+            pname = str(raw_name).strip().lower()
+            if pname in KNOWN_MALWARE_PROCESSES:
+                key = (int(pid), pname)
+                live_keys.add(key)
+                if key not in self._alerted_pids:
+                    self._alerted_pids.add(key)
+                    alerts.append(
+                        IocAlert(
+                            kind="malware_process",
+                            process_name=pname,
+                            target=f"PID {pid}",
+                            detail=(
+                                f"[인포스틸러 의심 프로세스 실행] {pname} (PID {pid}) — "
+                                "LeaderboardCoup 악성코드 지표와 일치합니다. 즉시 강제 종료하고 자격증명을 교체하세요"
+                            ),
+                            severity="alert",
+                        )
+                    )
+        # 종료된 PID는 정리해 재실행 시 즉시 다시 경보
+        self._alerted_pids &= live_keys
+        return alerts
+
+    def scan_hosts(self) -> list[IocAlert]:
+        exists = self.hosts_path.is_file()
+        curr_entries: set[str] = set()
+        if exists:
+            try:
+                raw = self.hosts_path.read_bytes()[:524_288]
+                curr_entries = parse_hosts_entries(raw.decode("utf-8", errors="replace"))
+            except OSError:
+                return []
+
+        if self._hosts_baseline_exists is None:
+            self._hosts_baseline_exists = exists
+            self._hosts_baseline_entries = curr_entries
+            return []
+
+        alerts: list[IocAlert] = []
+        if self._hosts_baseline_exists and not exists:
+            self._hosts_baseline_exists = False
+            self._hosts_baseline_entries = set()
+            alerts.append(
+                IocAlert(
+                    kind="hosts_tampered",
+                    process_name="HostsGuard",
+                    target=str(self.hosts_path),
+                    detail="[Windows hosts 파일 삭제/접근 불가] 시스템 hosts 파일이 사라졌습니다. 악성코드 싱크홀 무력화 여부를 확인하세요",
+                    severity="alert",
+                )
+            )
+            return alerts
+
+        prev = self._hosts_baseline_entries or set()
+        added = sorted(curr_entries - prev)
+        removed = sorted(prev - curr_entries)
+        if added or removed:
+            self._hosts_baseline_exists = exists
+            self._hosts_baseline_entries = curr_entries
+            parts: list[str] = []
+            if added:
+                parts.append(f"추가({len(added)}): {', '.join(added[:3])}")
+            if removed:
+                parts.append(f"삭제({len(removed)}): {', '.join(removed[:3])}")
+            alerts.append(
+                IocAlert(
+                    kind="hosts_tampered",
+                    process_name="HostsGuard",
+                    target=str(self.hosts_path),
+                    detail=f"[Windows hosts 파일 무단 변조] {' / '.join(parts)} — DNS 하이재킹 또는 보안 차단(싱크홀) 해제 시도 여부를 확인하세요",
+                    severity="alert",
+                )
+            )
+        return alerts
+
+    def scan_artifacts(self) -> list[IocAlert]:
+        alerts: list[IocAlert] = []
+        base = self.localappdata
+        if base is None or not base.is_dir():
+            return alerts
+        try:
+            for cur, dirs, files in os.walk(base):
+                p_cur = Path(cur)
+                try:
+                    depth = len(p_cur.relative_to(base).parts)
+                except ValueError:
+                    depth = 3
+                if depth >= 2:
+                    dirs[:] = []
+                for fname in files:
+                    low = fname.lower()
+                    if low in KNOWN_MALWARE_ARTIFACTS:
+                        full_str = str(p_cur / fname)
+                        norm_k = full_str.lower()
+                        if norm_k not in self._alerted_artifacts:
+                            self._alerted_artifacts.add(norm_k)
+                            alerts.append(
+                                IocAlert(
+                                    kind="malware_artifact",
+                                    process_name=low if low.endswith(".exe") else "IoCGuard",
+                                    target=full_str,
+                                    detail=(
+                                        f"[인포스틸러 아티팩트 발견] {full_str} — "
+                                        "LeaderboardCoup 악성코드 파일명 지표와 일치합니다. 네트워크 격리 후 점검하세요"
+                                    ),
+                                    severity="alert",
+                                )
+                            )
+        except OSError:
+            pass
+        return alerts

@@ -70,7 +70,8 @@
 5. **External TCP/UDP · Office LAN Inbound · Exposed Ports (`0.0.0.0`) · Startup & Task Tampering · Downloads Scanner**
    - Monitors public IP TCP/UDP connections, **inbound LAN connections from other office PCs** (RDP `3389`, SMB `445`, SSH `22`, WinRM `5985`, VNC `5900`), and Windows persistence (`HKCU/HKLM Run & RunOnce`, `WOW6432Node\Run`, `UserInitMprLogonScript`, Startup folders, and top-level user Scheduled Tasks).
    - **Exposed Dev/AI/DB & Runtime Port Watch (`0.0.0.0` / `[::]`):** Alerts immediately if Vite (`5173`), SGLang (`30000`), Ollama (`11434`), ComfyUI (`8188`), Node (`3000`), DB servers, or arbitrary dev runtime listeners (`python`/`node`/`uvicorn`, etc.) bind publicly instead of `127.0.0.1`, with one-click Force Kill.
-   - **Downloads Folder Real-Time Security Scanner (`v3.3` parity):** Scans direct browser downloads (Chrome/Edge/Whale) in real time — streaming **`.zip` inspection without extracting** (ZIP-bomb safe, supports GitHub `repo-main/` prefixes, `.git/config`, AI hooks, and disguised executables), **magic-byte PE/ELF/Mach-O spoofing**, **MotW containers (`.iso`/`.img`/`.vhd`)**, **scripts (`.ps1`/`.py`/`.bat`/`.vbs`)**, **Trojan Source BiDi chars**, and **AI model RCE formats (`.pt`/`.ckpt`/`.pkl`/`.keras`/`.h5`/PyTorch `.bin`)**.
+   - **Downloads Folder Real-Time Security Scanner (`v3.7` parity):** Scans direct browser downloads (Chrome/Edge/Whale) in real time — streaming **`.zip` inspection without extracting** (ZIP-bomb safe, supports GitHub `repo-main/` prefixes, `.git/config`, AI hooks, VBA macros `vbaProject.bin`, and disguised executables), **magic-byte PE/ELF/Mach-O spoofing**, **MotW & macro containers (`.iso`/`.img`/`.vhd`/`.docm`/`.xlsm`/`.pptm`)**, **scripts (`.ps1`/`.py`/`.bat`/`.vbs`)**, **Trojan Source BiDi chars**, **LeaderboardCoup IoCs & `Action-Required` fake skills**, and **AI model RCE formats (`.pt`/`.ckpt`/`.pkl`/`.keras`/`.h5`/PyTorch `.bin`)**.
+   - **Runtime Infostealer IoC & Windows `hosts` Tampering Monitor:** Continuously watches for known LeaderboardCoup infostealer processes/artifacts (`%LOCALAPPDATA%`) with one-click Force Kill, and alerts immediately on unauthorized additions, deletions, or sinkhole removals in `C:\Windows\System32\drivers\etc\hosts`.
    - Optional **Microsoft Sysmon** log integration (`sysmon-privacy-config.xml`).
 6. **5 Languages Built-in**: Switch between `한국어`, `English`, `日本語`, `中文`, `Español` in the top header (syncs both dashboard and mini widget).
 
@@ -109,7 +110,7 @@ python -m unittest discover -s tests -v
 ## Standalone AI Agent Security Skill (`SKILL.md` Only — Win / macOS / Linux)
 
 Don't need the Windows desktop app, and only want the **AI coding agent preflight security skill**?  
-You can use **`external-repo-preflight-audit` (v3.3)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
+You can use **`external-repo-preflight-audit` (v3.7)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
 
 - **Direct file in this repo:** [`skills/external-repo-preflight-audit/SKILL.md`](skills/external-repo-preflight-audit/SKILL.md)
 - **Dedicated standalone repo:** https://github.com/kangyou04/ai-preflight-audit-skill

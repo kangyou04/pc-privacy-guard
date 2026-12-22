@@ -19,6 +19,7 @@ from .security_monitors import (
     CanaryDecoyManager,
     DownloadGuardMonitor,
     ProcessIoTracker,
+    RuntimeIocAndHostsMonitor,
     SensitiveFolderMonitor,
     StartupPersistenceMonitor,
     UploadTrafficMonitor,
@@ -44,6 +45,7 @@ class GuardEngine:
         self.sysmon_monitor = SysmonMonitor()
         self.canary_manager = CanaryDecoyManager()
         self.download_monitor = DownloadGuardMonitor(use_realtime_events=True)
+        self.ioc_monitor = RuntimeIocAndHostsMonitor()
         self.notifier = AlertNotifier(cooldown_sec=25.0)
 
         self._stop_event = threading.Event()
@@ -147,7 +149,7 @@ class GuardEngine:
             for e in recent_events
             if (now - float(e.get("ts") or 0)) <= 60.0
             and e["severity"] == "alert"
-            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary", "exposed_port", "download")
+            and e["category"] in ("exfiltration", "file", "startup", "usb", "lan_inbound", "canary", "exposed_port", "download", "ioc")
         ][:5]
 
         with self._state_lock:
@@ -524,6 +526,29 @@ class GuardEngine:
                         da.detail,
                     )
                     self._wake_widget_on_alert()
+
+        # 3-g) 알려진 인포스틸러 프로세스·아티팩트(LeaderboardCoup 등) & Windows hosts 파일 변조 감시
+        ioc_alerts = self.ioc_monitor.scan_processes(self.net_monitor._refresh_process_map())
+        if self._scan_tick == 1 or self._scan_tick % 3 == 0:
+            ioc_alerts.extend(self.ioc_monitor.scan_hosts())
+        if self._scan_tick == 1 or self._scan_tick % 30 == 0:
+            ioc_alerts.extend(self.ioc_monitor.scan_artifacts())
+        for ia in ioc_alerts:
+            self.storage.add_event(
+                category="ioc",
+                severity=ia.severity,
+                process_name=ia.process_name,
+                target=ia.target,
+                detail=ia.detail,
+            )
+            if toast_on:
+                title = (
+                    "[긴급] Windows hosts 파일 변조 감지!"
+                    if ia.kind == "hosts_tampered"
+                    else "[긴급] 인포스틸러 악성 지표(IoC) 감지!"
+                )
+                self.notifier.notify(f"ioc:{ia.kind}:{ia.target}", title, ia.detail)
+                self._wake_widget_on_alert()
 
         if self._scan_tick == 1 or self._scan_tick % 3 == 0:
             if settings.get("monitor_startup", "1") == "1":

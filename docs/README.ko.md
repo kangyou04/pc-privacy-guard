@@ -70,7 +70,8 @@
 5. **외부 TCP/UDP · 사내망(LAN) · 외부 노출 포트(`0.0.0.0`) · 시작프로그램/예약 작업 · Downloads 실시간 스캔**
    - 공인 IP 외부 연결(TCP/UDP), 사내 다른 PC의 원격/공유 접속(`RDP 3389`, `SMB 445`, `SSH 22`, `WinRM 5985`, `VNC 5900`), 지속성 변조(`HKCU/HKLM Run·RunOnce`, `WOW6432Node\Run`, `UserInitMprLogonScript`, 공용/개인 시작 폴더, 사용자 작업 스케줄러) 감시.
    - **개발·AI·DB 및 임의 런타임 포트 외부 개방(`0.0.0.0` / `[::]`) 즉시 경보:** Vite(`5173`), SGLang(`30000`), Ollama(`11434`), ComfyUI(`8188`), Node(`3000`), DB 포트 및 `python`/`node` 등 개발 런타임의 임의 외부 개방 포트까지 감지.
-   - **Downloads 폴더 실시간 보안 스캔(`v3.3` 수준):** 크롬·웨일·엣지 직접 다운로드 파일을 **압축 해제 없는 스트리밍 ZIP 검사**(ZIP 폭탄 방어·GitHub `repo-main/` 구조·`.git/config`·AI 훅 지원), **매직 바이트 위장 실행 파일(`PE`/`ELF`/`Mach-O`)**, **MotW 우회 컨테이너(`.iso`/`.img`/`.vhd`)**, **스크립트(`.ps1`/`.py`/`.bat`/`.vbs`)**, **BiDi(RLO) 1글자 위장**, **AI 모델 RCE 포맷(`.pt`/`.ckpt`/`.pkl`/`.keras`/`.h5`/PyTorch `.bin`)**까지 실시간 점검.
+   - **Downloads 폴더 실시간 보안 스캔(`v3.7` 수준):** 크롬·웨일·엣지 직접 다운로드 파일을 **압축 해제 없는 스트리밍 ZIP 검사**(ZIP 폭탄 방어·GitHub `repo-main/` 구조·`.git/config`·AI 훅·Office VBA 매크로 지원), **매직 바이트 위장 실행 파일(`PE`/`ELF`/`Mach-O`)**, **MotW·매크로 컨테이너(`.iso`/`.img`/`.vhd`/`.docm`/`.xlsm`/`.pptm`)**, **스크립트(`.ps1`/`.py`/`.bat`/`.vbs`)**, **BiDi(RLO) 1글자 위장**, **LeaderboardCoup IoC·가짜 스킬(`Action-Required`)**, **AI 모델 RCE 포맷(`.pt`/`.ckpt`/`.pkl`/`.keras`/`.h5`/PyTorch `.bin`)**까지 실시간 점검.
+   - **런타임 인포스틸러 IoC & Windows `hosts` 무단 변조 실시간 감시:** 알려진 LeaderboardCoup 인포스틸러 프로세스·`%LOCALAPPDATA%` 아티팩트 실행 시 원클릭 강제 종료 경보를 띄우고, `C:\Windows\System32\drivers\etc\hosts` 파일의 무단 추가·삭제·싱크홀 해제 시도를 실시간 감지.
    - 선택형 **Microsoft Sysmon** 로그 연동 (`sysmon-privacy-config.xml`).
 6. **5개 언어 지원**: 상단 드롭다운에서 `한국어 · English · 日本語 · 中文 · Español` 즉시 전환(대시보드+위젯 동시 적용).
 
