@@ -86,12 +86,32 @@ jobs:
             --add-data "sysmon-privacy-config.xml;." `
             app.py
 
+      - name: Build Windows One-Click Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $cand = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) { $iscc = $cand }
+          }
+          if (-not $iscc) {
+            throw "Inno Setup compiler (ISCC.exe) not found on runner"
+          }
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if (-not ($ver -match '^\d+\.\d+\.\d+')) { $ver = "1.2.0" }
+          & $iscc "/DMyAppVersion=$ver" "installer\PCPrivacyGuard.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item "dist\PCPrivacyGuard-Setup.exe"
+
       - name: Package ZIP and SHA256 checksum
         shell: pwsh
         run: |
           Compress-Archive -Path "dist\PCPrivacyGuard\*" -DestinationPath "dist\PCPrivacyGuard-Windows.zip" -Force
-          $hash = (Get-FileHash "dist\PCPrivacyGuard-Windows.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  PCPrivacyGuard-Windows.zip" | Out-File -Encoding ascii "dist\SHA256SUMS.txt"
+          $lines = foreach ($f in @("PCPrivacyGuard-Setup.exe", "PCPrivacyGuard-Windows.zip")) {
+            $hash = (Get-FileHash "dist\$f" -Algorithm SHA256).Hash.ToLower()
+            "$hash  $f"
+          }
+          $lines | Out-File -Encoding ascii "dist\SHA256SUMS.txt"
           Get-Content "dist\SHA256SUMS.txt"
 
       - name: Upload build artifact
@@ -99,6 +119,7 @@ jobs:
         with:
           name: PCPrivacyGuard-Windows
           path: |
+            dist/PCPrivacyGuard-Setup.exe
             dist/PCPrivacyGuard-Windows.zip
             dist/SHA256SUMS.txt
 
@@ -107,6 +128,7 @@ jobs:
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
+            dist/PCPrivacyGuard-Setup.exe
             dist/PCPrivacyGuard-Windows.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true

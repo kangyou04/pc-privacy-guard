@@ -31,16 +31,20 @@
 
 ## 설치 및 실행 방법
 
-### 방법 1: Windows EXE 바로 실행 (Python 설치 불필요 · 추천)
-1. [Releases](https://github.com/kangyou04/pc-privacy-guard/releases)에서 **`PCPrivacyGuard-Windows.zip`**을 다운로드해 압축을 풉니다.
-2. **`PCPrivacyGuard.exe`**를 더블클릭하면 **작업표시줄 트레이 아이콘 + 우측 하단 미니 위젯 + 대시보드(`http://127.0.0.1:8765/`)**가 바로 실행됩니다.
+### 방법 1: Windows 원클릭 설치 파일 (`PCPrivacyGuard-Setup.exe` · Python 불필요 · 추천)
+1. [Releases](https://github.com/kangyou04/pc-privacy-guard/releases)에서 **`PCPrivacyGuard-Setup.exe`** 파일 1개를 받아 더블클릭합니다.
+2. **다음 → 설치**만 누르면 끝입니다. *(압축 해제·Python·관리자 권한 UAC 불필요)*
+   - `%LOCALAPPDATA%\Programs\PCPrivacyGuard`에 자동 설치, **바탕화면·시작 메뉴 바로가기 생성**, **Windows 자동 시작 선택**, **Windows 설정(설치된 앱) 원클릭 제거 등록**까지 한 번에 처리됩니다.
+
+### 방법 2: 무설치 포터블 ZIP (`PCPrivacyGuard-Windows.zip`)
+1. [Releases](https://github.com/kangyou04/pc-privacy-guard/releases)에서 **`PCPrivacyGuard-Windows.zip`**을 받아 압축을 푼 뒤 **`PCPrivacyGuard.exe`**를 더블클릭합니다.
 
 > **Windows SmartScreen ("Windows의 PC 보호") 경고 안내**  
 > 개인 오픈소스 프로젝트라 유료 코드 서명 인증서가 없어, 최초 실행 시 파란색 경고창이 뜰 수 있습니다.  
 > **`추가 정보` → `실행`**을 누르시면 정상 실행됩니다.  
-> 모든 배포용 EXE는 **GitHub Actions**가 이 저장소의 100% 공개 소스코드(외부 패키지 0개)에서 자동 빌드하며, 함께 제공되는 `SHA256SUMS.txt`로 무결성을 직접 검증할 수 있습니다.
+> 모든 설치 파일(`Setup.exe`)과 EXE는 **GitHub Actions**가 이 저장소의 100% 공개 소스코드(외부 패키지 0개)에서 자동 빌드하며, 함께 제공되는 `SHA256SUMS.txt`로 무결성을 직접 검증할 수 있습니다.
 
-### 방법 2: 소스코드 직접 실행 (Python 3.10+)
+### 방법 3: 소스코드 직접 실행 (Python 3.10+)
 1. **Code → Download ZIP**으로 내려받아 압축을 풉니다.
 2. **`install_and_run.bat`**을 더블클릭합니다. *(바탕화면 보안 방패 바로가기 생성 + 트레이·위젯·대시보드 실행)*
 3. 제거 시 **`uninstall.bat`**을 더블클릭한 뒤 폴더를 삭제하면 깔끔하게 정리됩니다.

@@ -28,15 +28,18 @@
 
 ## インストールと実行方法
 
-### 方法 1: Windows EXE をそのまま実行（Python 不要・おすすめ）
-1. [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) から **`PCPrivacyGuard-Windows.zip`** をダウンロードして展開します。
-2. **`PCPrivacyGuard.exe`** をダブルクリックすると、**タスクトレイ・右下ミニウィジェット・ローカルダッシュボード (`http://127.0.0.1:8765/`)** が起動します。
+### 方法 1: ワンクリック Windows インストーラー（`PCPrivacyGuard-Setup.exe`・Python 不要・おすすめ）
+1. [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) から **`PCPrivacyGuard-Setup.exe`** をダウンロードしてダブルクリックします。
+2. **次へ → インストール**だけで、デスクトップ・スタートメニュー登録、Windows 自動起動オプション、コントロールパネルからのアンインストール登録まで自動完了します（展開・Python・管理者UAC不要）。
+
+### 方法 2: ポータブル ZIP（`PCPrivacyGuard-Windows.zip`）
+1. [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) から **`PCPrivacyGuard-Windows.zip`** を展開し、**`PCPrivacyGuard.exe`** をダブルクリックします。
 
 > **Windows SmartScreen（「Windows によって PC が保護されました」）の警告について**  
 > 個人オープンソースのため有料コード署名証明書がなく、初回実行時に青い警告画面が表示されることがあります。**「詳細情報」→「実行」**をクリックして起動してください。  
-> 配布用 EXE は **GitHub Actions** により公開ソースコード（外部依存ゼロ）から自動ビルドされ、`SHA256SUMS.txt` で検証可能です。
+> 配布用インストーラーと EXE は **GitHub Actions** により公開ソースコード（外部依存ゼロ）から自動ビルドされ、`SHA256SUMS.txt` で検証可能です。
 
-### 方法 2: ソースコードから実行 (Python 3.10+)
+### 方法 3: ソースコードから実行 (Python 3.10+)
 1. **Code → Download ZIP** で展開し、**`install_and_run.bat`** をダブルクリックします。
 2. アンインストール時は **`uninstall.bat`** を実行してからフォルダを削除してください。
 

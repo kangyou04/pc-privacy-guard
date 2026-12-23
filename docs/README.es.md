@@ -28,15 +28,18 @@
 
 ## Cómo Instalar y Ejecutar
 
-### Opción 1: EXE independiente para Windows (No requiere Python · Recomendado)
-1. Descarga **`PCPrivacyGuard-Windows.zip`** desde [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) y descomprímelo.
-2. Haz doble clic en **`PCPrivacyGuard.exe`** para abrir automáticamente el **icono de bandeja, el mini widget flotante y el panel local (`http://127.0.0.1:8765/`)**.
+### Opción 1: Instalador Windows en 1 Clic (`PCPrivacyGuard-Setup.exe` · No requiere Python · Recomendado)
+1. Descarga **`PCPrivacyGuard-Setup.exe`** desde [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) y haz doble clic.
+2. Sigue el asistente (**Siguiente → Instalar**): crea accesos directos en Escritorio y Menú Inicio, opción de inicio automático con Windows y desinstalación en 1 clic desde **Aplicaciones instaladas** (sin descomprimir ni UAC).
+
+### Opción 2: ZIP Portable (`PCPrivacyGuard-Windows.zip`)
+1. Descarga **`PCPrivacyGuard-Windows.zip`** desde [Releases](https://github.com/kangyou04/pc-privacy-guard/releases), descomprímelo y ejecuta **`PCPrivacyGuard.exe`**.
 
 > **Aviso sobre Windows SmartScreen ("Windows protegió su PC")**  
 > Al ser un proyecto open-source independiente sin certificado comercial de firma de código, Windows puede mostrar una advertencia la primera vez. Haz clic en **Más información → Ejecutar de todas formas**.  
-> Todos los ejecutables se compilan automáticamente en **GitHub Actions** desde este código público (0 dependencias externas) junto con `SHA256SUMS.txt` para verificación.
+> Todos los instaladores y ejecutables se compilan automáticamente en **GitHub Actions** desde este código público (0 dependencias externas) junto con `SHA256SUMS.txt` para verificación.
 
-### Opción 2: Ejecutar desde el código fuente (Python 3.10+)
+### Opción 3: Ejecutar desde el código fuente (Python 3.10+)
 1. Descarga el ZIP desde **Code → Download ZIP** y descomprímelo.
 2. Haz doble clic en **`install_and_run.bat`** (crea un acceso directo en el escritorio). Para desinstalar, ejecuta **`uninstall.bat`**.
 

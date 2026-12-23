@@ -31,16 +31,20 @@
 
 ## How to Install & Run
 
-### Option 1: Standalone Windows EXE (No Python Required — Recommended)
-1. Download **`PCPrivacyGuard-Windows.zip`** from the [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) page and extract it.
+### Option 1: One-Click Windows Installer (`PCPrivacyGuard-Setup.exe` — Recommended, No Python Required)
+1. Download **`PCPrivacyGuard-Setup.exe`** from the [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) page and double-click it.
+2. Follow the setup wizard (**Next → Install**) — no admin UAC prompt or ZIP extraction required.
+   - Automatically installs into `%LOCALAPPDATA%\Programs\PCPrivacyGuard`, creates **Desktop & Start Menu shortcuts**, offers **Start with Windows**, registers in **Windows Installed Apps** for one-click uninstall, and launches the **System Tray icon + Floating Mini Widget + Standalone Dashboard**.
+
+### Option 2: Portable ZIP (`PCPrivacyGuard-Windows.zip` — No Install / USB Ready)
+1. Download **`PCPrivacyGuard-Windows.zip`** from [Releases](https://github.com/kangyou04/pc-privacy-guard/releases) and extract it anywhere.
 2. Double-click **`PCPrivacyGuard.exe`**.
-   - Automatically launches the **System Tray icon**, **Floating Mini Widget** (bottom-right), and **Local Dashboard** (`http://127.0.0.1:8765/`).
 
 > **Note on Windows SmartScreen ("Windows protected your PC")**  
 > Because this is an independent open-source project without a paid code-signing certificate, Windows may show a SmartScreen warning on first launch. Click **More info → Run anyway** to proceed.  
-> Every release EXE is built transparently by **GitHub Actions** directly from this public source code (zero third-party dependencies) and published with `SHA256SUMS.txt` for integrity verification.
+> Every release installer and EXE is built transparently by **GitHub Actions** directly from this public source code (zero third-party dependencies) and published with `SHA256SUMS.txt` for integrity verification.
 
-### Option 2: Run from Source (Python 3.10+)
+### Option 3: Run from Source (Python 3.10+)
 1. Click **Code → Download ZIP** and extract.
 2. Double-click **`install_and_run.bat`** (creates a Desktop shortcut with the shield icon and launches tray + widget + dashboard).
 3. To remove cleanly, double-click **`uninstall.bat`** and delete the folder.
@@ -110,7 +114,7 @@ python -m unittest discover -s tests -v
 ## Standalone AI Agent Security Skill (`SKILL.md` Only — Win / macOS / Linux)
 
 Don't need the Windows desktop app, and only want the **AI coding agent preflight security skill**?  
-You can use **`external-repo-preflight-audit` (v3.7)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
+You can use **`external-repo-preflight-audit` (v3.8)** standalone in **Antigravity, Claude Code, Codex, Cursor, or Gemini CLI**.
 
 - **Direct file in this repo:** [`skills/external-repo-preflight-audit/SKILL.md`](skills/external-repo-preflight-audit/SKILL.md)
 - **Dedicated standalone repo:** https://github.com/kangyou04/ai-preflight-audit-skill
