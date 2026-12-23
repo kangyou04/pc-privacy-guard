@@ -133,9 +133,25 @@ jobs:
             Get-ChildItem $encDir -File | Where-Object { $keepEnc -notcontains $_.Name.ToLower() } | Remove-Item -Force
           }
 
-          # Smoke-test the pruned EXE boots cleanly without missing imports
-          $p = Start-Process -FilePath "dist\PCPrivacyGuard\PCPrivacyGuard.exe" -ArgumentList "--help" -Wait -PassThru -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "Slim EXE smoke test failed with exit code $($p.ExitCode)" }
+          # Smoke-test the pruned windowed EXE boots cleanly and serves HTTP 200 on localhost
+          $p = Start-Process -FilePath "dist\PCPrivacyGuard\PCPrivacyGuard.exe" -ArgumentList "--no-browser","--port","18765" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            if ($p.HasExited) { break }
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:18765/" -UseBasicParsing -TimeoutSec 2
+              if ($r.StatusCode -eq 200 -and $r.Content -match "PC Privacy Guard") {
+                $ok = $true
+                break
+              }
+            } catch {}
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Milliseconds 500
+          if (Test-Path "dist\PCPrivacyGuard\data") { Remove-Item "dist\PCPrivacyGuard\data" -Recurse -Force }
+          if (-not $ok) { throw "Slim EXE live HTTP smoke test failed (exited=$($p.HasExited))" }
+          Write-Output "SLIM_EXE_LIVE_HTTP_SMOKE_OK"
 
       - name: Build Windows One-Click Installer (Inno Setup)
         shell: pwsh
