@@ -1,14 +1,64 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import ctypes
 import hashlib
+import hmac
 import os
 import secrets
 import sqlite3
+import struct
 import threading
 import time
 from pathlib import Path
 from typing import Any, Iterator
+
+
+def _pbkdf2_sha256_win_bcrypt(password: bytes, salt: bytes, iterations: int = 120_000, dklen: int = 32) -> bytes:
+    """Windows 기본 내장 bcrypt.dll(CNG)로 OpenSSL 없이 PBKDF2-HMAC-SHA256을 계산한다."""
+    bcrypt = ctypes.windll.bcrypt
+    alg_handle = ctypes.c_void_p()
+    status = bcrypt.BCryptOpenAlgorithmProvider(ctypes.byref(alg_handle), "SHA256", None, 0x00000008)
+    if status != 0:
+        raise OSError(f"BCryptOpenAlgorithmProvider failed: 0x{status & 0xFFFFFFFF:08x}")
+    try:
+        out = (ctypes.c_ubyte * dklen)()
+        st2 = bcrypt.BCryptDeriveKeyPBKDF2(
+            alg_handle,
+            password,
+            len(password),
+            salt,
+            len(salt),
+            ctypes.c_uint64(iterations),
+            out,
+            dklen,
+            0,
+        )
+        if st2 != 0:
+            raise OSError(f"BCryptDeriveKeyPBKDF2 failed: 0x{st2 & 0xFFFFFFFF:08x}")
+        return bytes(out)
+    finally:
+        bcrypt.BCryptCloseAlgorithmProvider(alg_handle, 0)
+
+
+def _pbkdf2_sha256(password: bytes, salt: bytes, iterations: int = 120_000, dklen: int = 32) -> bytes:
+    """PBKDF2-HMAC-SHA256 (OpenSSL hashlib 우선, 슬림 Windows EXE에서는 bcrypt.dll 네이티브 사용)."""
+    fn = getattr(hashlib, "pbkdf2_hmac", None)
+    if callable(fn):
+        return fn("sha256", password, salt, iterations, dklen)
+    if os.name == "nt":
+        return _pbkdf2_sha256_win_bcrypt(password, salt, iterations, dklen)
+    blocks = (dklen + 31) // 32
+    derived = bytearray()
+    for blk_idx in range(1, blocks + 1):
+        u = hmac.new(password, salt + struct.pack(">I", blk_idx), hashlib.sha256).digest()
+        acc = bytearray(u)
+        for _ in range(1, iterations):
+            u = hmac.new(password, u, hashlib.sha256).digest()
+            for j in range(32):
+                acc[j] ^= u[j]
+        derived.extend(acc)
+    return bytes(derived[:dklen])
 
 
 DEFAULT_ALLOWED_APPS: list[dict[str, Any]] = [
@@ -474,7 +524,7 @@ class GuardStorage:
         if len(clean) < 4 or len(clean) > 32:
             raise ValueError("관리자 PIN은 4~32자로 입력해 주세요.")
         salt = secrets.token_hex(16)
-        dk = hashlib.pbkdf2_hmac("sha256", clean.encode("utf-8"), salt.encode("ascii"), 120_000).hex()
+        dk = _pbkdf2_sha256(clean.encode("utf-8"), salt.encode("ascii"), 120_000).hex()
         self.update_settings({"usb_admin_pin_hash": f"{salt}:{dk}"}, allow_internal=True)
 
     def verify_usb_admin_pin(self, pin: str) -> bool:
@@ -482,7 +532,7 @@ class GuardStorage:
         if ":" not in stored:
             return False
         salt, expected = stored.split(":", 1)
-        dk = hashlib.pbkdf2_hmac("sha256", (pin or "").strip().encode("utf-8"), salt.encode("ascii"), 120_000).hex()
+        dk = _pbkdf2_sha256((pin or "").strip().encode("utf-8"), salt.encode("ascii"), 120_000).hex()
         return secrets.compare_digest(dk, expected)
 
     def get_usb_approval_state(self) -> dict[str, Any]:

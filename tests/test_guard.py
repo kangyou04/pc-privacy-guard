@@ -890,6 +890,21 @@ Active Connections
             self.assertIsNotNone(a3)
             self.assertEqual(a3.kind, "download_container_risk")
 
+    def test_win_bcrypt_pbkdf2_parity_without_openssl(self) -> None:
+        import hashlib
+        from guard.storage import _pbkdf2_sha256, _pbkdf2_sha256_win_bcrypt
+
+        if os.name == "nt":
+            expected = hashlib.pbkdf2_hmac("sha256", b"pin-2468!", b"0123456789abcdef", 120_000)
+            actual = _pbkdf2_sha256_win_bcrypt(b"pin-2468!", b"0123456789abcdef", 120_000)
+            self.assertEqual(actual, expected)
+            # Verify fallback path works when hashlib.pbkdf2_hmac is absent (slim OpenSSL-free EXE)
+            with patch.object(hashlib, "pbkdf2_hmac", None):
+                self.assertEqual(_pbkdf2_sha256(b"pin-2468!", b"0123456789abcdef", 120_000), expected)
+                self.storage.set_usb_admin_pin("9876")
+                self.assertTrue(self.storage.verify_usb_admin_pin("9876"))
+                self.assertFalse(self.storage.verify_usb_admin_pin("0000"))
+
 
 if __name__ == "__main__":
     unittest.main()

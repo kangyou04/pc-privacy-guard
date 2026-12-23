@@ -76,7 +76,8 @@ jobs:
       - name: Install pinned PyInstaller
         run: python -m pip install --no-cache-dir "pyinstaller==6.22.3"
 
-      - name: Build Windows EXE bundle (--onedir)
+      - name: Build Windows EXE bundle (--onedir, slim <10 MB installer)
+        shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --onedir --windowed `
             --name PCPrivacyGuard `
@@ -84,7 +85,57 @@ jobs:
             --add-data "web;web" `
             --add-data "assets;assets" `
             --add-data "sysmon-privacy-config.xml;." `
+            --exclude-module _hashlib `
+            --exclude-module _ssl `
+            --exclude-module ssl `
+            --exclude-module _decimal `
+            --exclude-module decimal `
+            --exclude-module _lzma `
+            --exclude-module lzma `
+            --exclude-module _bz2 `
+            --exclude-module bz2 `
+            --exclude-module unittest `
+            --exclude-module pydoc `
+            --exclude-module doctest `
+            --exclude-module pdb `
+            --exclude-module difflib `
+            --exclude-module ftplib `
+            --exclude-module smtplib `
+            --exclude-module imaplib `
+            --exclude-module poplib `
+            --exclude-module tarfile `
+            --exclude-module asyncio `
+            --exclude-module multiprocessing `
+            --exclude-module concurrent `
+            --exclude-module xmlrpc `
+            --exclude-module turtle `
+            --exclude-module turtledemo `
+            --exclude-module idlelib `
+            --exclude-module ensurepip `
+            --exclude-module venv `
+            --exclude-module test `
             app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Prune unused OpenSSL DLLs (PIN uses native Windows bcrypt.dll) and unused Tcl/Tk extras
+          $internal = "dist\PCPrivacyGuard\_internal"
+          foreach ($glob in @("libcrypto-*.dll", "libssl-*.dll", "_hashlib*.pyd", "_ssl*.pyd")) {
+            Get-ChildItem "$internal\$glob" -ErrorAction SilentlyContinue | Remove-Item -Force
+          }
+          foreach ($sub in @("_tcl_data\tzdata", "_tcl_data\msgs", "_tk_data\msgs", "_tk_data\images", "_tk_data\demos", "tcl8")) {
+            $p = Join-Path $internal $sub
+            if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+          }
+          # Keep essential ASCII/UTF-8 + 5-language CJK/Latin Tcl encodings, drop obscure legacy encodings
+          $encDir = Join-Path $internal "_tcl_data\encoding"
+          if (Test-Path $encDir) {
+            $keepEnc = @("ascii.enc", "utf-8.enc", "cp949.enc", "cp1252.enc", "iso8859-1.enc", "cp932.enc", "cp936.enc", "cp950.enc", "euc-kr.enc", "jis0208.enc", "ksc5601.enc", "shiftjis.enc", "gb2312.enc", "big5.enc")
+            Get-ChildItem $encDir -File | Where-Object { $keepEnc -notcontains $_.Name.ToLower() } | Remove-Item -Force
+          }
+
+          # Smoke-test the pruned EXE boots cleanly without missing imports
+          $p = Start-Process -FilePath "dist\PCPrivacyGuard\PCPrivacyGuard.exe" -ArgumentList "--help" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "Slim EXE smoke test failed with exit code $($p.ExitCode)" }
 
       - name: Build Windows One-Click Installer (Inno Setup)
         shell: pwsh
@@ -98,16 +149,27 @@ jobs:
             throw "Inno Setup compiler (ISCC.exe) not found on runner"
           }
           $ver = "${{ github.ref_name }}".TrimStart("v")
-          if (-not ($ver -match '^\d+\.\d+\.\d+')) { $ver = "1.2.0" }
+          if (-not ($ver -match '^\d+\.\d+\.\d+')) { $ver = "1.2.1" }
           & $iscc "/DMyAppVersion=$ver" "installer\PCPrivacyGuard.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Item "dist\PCPrivacyGuard-Setup.exe"
+          $setupItem = Get-Item "dist\PCPrivacyGuard-Setup.exe"
+          Write-Output ("Setup.exe size: {0:N2} MB ({1} bytes)" -f ($setupItem.Length / 1MB), $setupItem.Length)
+          if ($setupItem.Length -ge 10MB) {
+            throw "PCPrivacyGuard-Setup.exe exceeded 10 MB limit ($($setupItem.Length) bytes)"
+          }
 
-      - name: Package ZIP and SHA256 checksum
+      - name: Package ZIPs and SHA256 checksum
         shell: pwsh
         run: |
+          # Naver-friendly ZIP wrapper around Setup.exe (<10 MB) + Portable ZIP
+          Compress-Archive -Path "dist\PCPrivacyGuard-Setup.exe" -DestinationPath "dist\PCPrivacyGuard-Setup.zip" -CompressionLevel Optimal -Force
           Compress-Archive -Path "dist\PCPrivacyGuard\*" -DestinationPath "dist\PCPrivacyGuard-Windows.zip" -Force
-          $lines = foreach ($f in @("PCPrivacyGuard-Setup.exe", "PCPrivacyGuard-Windows.zip")) {
+          $setupZip = Get-Item "dist\PCPrivacyGuard-Setup.zip"
+          Write-Output ("Setup.zip size: {0:N2} MB ({1} bytes)" -f ($setupZip.Length / 1MB), $setupZip.Length)
+          if ($setupZip.Length -ge 10MB) {
+            throw "PCPrivacyGuard-Setup.zip exceeded 10 MB limit ($($setupZip.Length) bytes)"
+          }
+          $lines = foreach ($f in @("PCPrivacyGuard-Setup.exe", "PCPrivacyGuard-Setup.zip", "PCPrivacyGuard-Windows.zip")) {
             $hash = (Get-FileHash "dist\$f" -Algorithm SHA256).Hash.ToLower()
             "$hash  $f"
           }
@@ -120,6 +182,7 @@ jobs:
           name: PCPrivacyGuard-Windows
           path: |
             dist/PCPrivacyGuard-Setup.exe
+            dist/PCPrivacyGuard-Setup.zip
             dist/PCPrivacyGuard-Windows.zip
             dist/SHA256SUMS.txt
 
@@ -129,6 +192,7 @@ jobs:
         with:
           files: |
             dist/PCPrivacyGuard-Setup.exe
+            dist/PCPrivacyGuard-Setup.zip
             dist/PCPrivacyGuard-Windows.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true
