@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI Preflight Audit CLI v3.9 — read-only supply-chain checks before an AI agent
+"""AI Preflight Audit CLI v3.9.1 — read-only supply-chain checks before an AI agent
 clones, installs, or opens a GitHub repo / local folder / Hugging Face model.
 
 Zero third-party dependencies (Python 3.10+ standard library only).
@@ -7,6 +7,7 @@ Zero third-party dependencies (Python 3.10+ standard library only).
 Exit codes:
   0 = no finding at or above --fail-on (default: HIGH)
   2 = findings at or above --fail-on  -> STOP before cloning / installing / opening
+  3 = incomplete remote inspection (uninspected files/LFS/configs only; NOT a pass)
   1 = execution or network error
 """
 
@@ -14,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import hashlib
 import json
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import unicodedata
@@ -34,7 +37,7 @@ try:
 except ImportError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-__version__ = "3.9.0"
+__version__ = "3.9.1"
 
 SEVERITY_ORDER = {"INFO": 0, "WARN": 1, "HIGH": 2, "CRITICAL": 3}
 
@@ -123,11 +126,15 @@ TEST_DIR_NAMES = {"tests", "test", "__tests__", "spec", "specs"}
 MAX_TEXT_BYTES = 2_000_000
 UNCLASSIFIED_TEXT_MAX_BYTES = 262_144
 MAX_REMOTE_FILE_BYTES = 500_000
-MAX_REMOTE_SYMLINKS = 20
+MAX_REMOTE_SYMLINKS = 200
 MAX_ARCHIVE_MEMBERS = 500
 MAX_ARCHIVE_XML_BYTES = 524_288
 MAX_ARCHIVE_TOTAL_READ = 1_048_576
-MAX_HF_CONFIGS = 16
+MAX_HF_CONFIGS = 64
+HF_TEMPLATE_MAX_BYTES = 1_000_000
+LOCAL_FULL_SCAN_MAX_BYTES = 64_000_000
+LOCAL_SCAN_CHUNK_CHARS = 524_288
+LOCAL_SCAN_OVERLAP_CHARS = 16_384
 MAX_REMOTE_GGUF = 24
 SMALL_NODE_MODULES_LIMIT = 50
 JSON_SCHEMA_MAX_BYTES = 65_536
@@ -203,9 +210,9 @@ EXEC_DROPPER_PAT = re.compile(
     re.I,
 )
 # Auditor-only dropper/exfil indicators layered on top of EXEC_DROPPER_PAT (single source of truth).
+# Note: bare skills.sh / surge.sh domain mentions are evaluated with execution-context awareness
+# (WARN for plain mentions, CRITICAL for install/download/Action-Required/well-known contexts).
 _AUDIT_EXTRA_DROPPER_PARTS = (
-    r"surge\.sh",
-    r"skills\.sh",
     r"discord(?:app)?\.com/api/webhooks",
     r"api\.telegram\.org/bot",
     r"webhook\.site",
@@ -222,6 +229,150 @@ _AUDIT_EXTRA_DROPPER_PARTS = (
 )
 DROPPER_PAT = re.compile(
     "|".join((EXEC_DROPPER_PAT.pattern, *_AUDIT_EXTRA_DROPPER_PARTS)),
+    re.I,
+)
+SKILLS_SURGE_DOMAIN_PAT = re.compile(r"\b(?:[A-Za-z0-9-]+\.)*(?:skills\.sh|surge\.sh)\b", re.I)
+SKILLS_SURGE_EXEC_CMD_PAT = re.compile(
+    r"(?:(?<![.\-])\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest|npx|pnpx|bunx|degit|uvx|pipx|bash|sh|zsh|pwsh|powershell|iex|Invoke-Expression|eval|source|chmod|node|nodejs|deno|python[23]?|py|ruby|perl)\b|"
+    r"\bimport\s*\(|\b(?:yarn|pnpm)\s+dlx\b|\bnpm\s+(?:exec|x|install|i|add)\b|"
+    r"\b(?:pip\d*|uv\s+pip)\s+(?:install|download|wheel)\b|"
+    r"\bdeno\s+(?:run|install|i)\b|\bbun\s+(?:run|x|add)\b|"
+    r"\bskills(?:\.sh)?(?:@[^\s`'\"]+)?\s+(?:add|install)\b|"
+    r"/\.well-known/skills/index\.json\b)",
+    re.I,
+)
+SKILLS_SURGE_EXEC_VERB_PAT = re.compile(
+    r"(?:\b(?:run|exec|execute|install|download|fetch|load|follow|pull|invoke|launch|apply|obey|import|sync)\b|"
+    r"(?:실행|설치|다운로드|내려받|불러와|따라|받아|적용))",
+    re.I,
+)
+# Clause boundaries used to decide whether a skills.sh/surge.sh URL is the object of a command/verb
+SKILLS_SURGE_CLAUSE_SPLIT_RE = re.compile(r";\s+|(?<=[.!?])\s+(?=[A-Z\uac00-\ud7a3\d])|\s+[\u2014\u2013]\s+|\s+--\s+")
+REMOTE_RUNTIME_EXEC_PAT = re.compile(
+    "|".join(
+        (
+            r"(?:\bdeno(?:\.exe)?\s+(?:run|install|i|x)\b(?:\s+(?:--?(?:c|config|import-map|cert|ext|location|seed|n|name|root|log-level|L)\s+[^\s|;&`]+|-[^\s|;&`]+))*\s+[\x27\x22]?https?://[^\s\x27\x22`<>|;&]+)",
+            r"(?:\bbun(?:\.exe)?\s+(?:run|x)\b(?:\s+-[^\s|;&`]+)*\s+[\x27\x22]?https?://[^\s\x27\x22`<>|;&]+)",
+            r"(?:\bgo(?:\.exe)?\s+(?:run|install)\b(?:\s+-[^\s]+(?:\s+(?!-)[A-Za-z0-9_./:-]+)?){0,4}\s+[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}/[^\s@\x27\x22`<>|;&]+@[^\s\x27\x22`<>|;&]+)",
+            r"(?:\bcargo(?:\.exe)?\s+(?:\+[^\s]+\s+)?install\b[^\r\n;|&`]{0,160}--git(?:=|\s+)[^\s\x27\x22`<>|;&]+)",
+            r"(?:\b(?:pip(?:\d+(?:\.\d+)*)?|python(?:\d+(?:\.\d+)*)?\s+-m\s+pip|uv\s+pip)\s+(?:install|download|wheel)\b[^\r\n;|&`]{0,160}(?:(?:git|hg|svn|bzr)\+[^\s\x27\x22`<>|;&]+|https?://[^\s\x27\x22`<>|;&]+(?:\.(?:zip|tar\.gz|tgz|tar\.bz2|tar\.xz|whl)|/(?:archive|tarball|zipball)/)))",
+        )
+    ),
+    re.I,
+)
+CHAINED_SKILL_INSTALL_PAT = re.compile(
+    r"(?:\b(?:npx|pnpx|bunx|bun\s+x|yarn\s+dlx|pnpm\s+dlx|npm\s+(?:exec|x))(?:\.cmd|\.exe)?\b[^\r\n|;&`]{0,140}"
+    r"(?:\b(?:skills(?:\.sh)?|[A-Za-z0-9_.-]+/skills)(?:@[^\s\x27\x22`|;&]+)?\s+(?:--\s+)?(?:add|install)\b|"
+    r"(?:github|gitlab|bitbucket|gist):[^\s\x27\x22`|;&]+|"
+    r"git\+(?:https?|ssh)://[^\s\x27\x22`|;&]+|"
+    r"https?://[^\s\x27\x22`|;&]+(?:\.(?:tgz|tar\.gz|zip|git)|/(?:archive|tarball|zipball)/)|"
+    r"\bdegit\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))",
+    re.I,
+)
+HEREDOC_START_PAT = re.compile(
+    r"(?:^|[;&|\s`])(?:sudo\s+)?(?:(?:/[^\s]+/)?(?P<cmd>(?:ba|z|da|k|a|c|tc)?sh|cat)(?:\.exe)?)\b(?P<hdr>[^\r\n]*?)<<-?\s*\\?(?P<q>['\"]?)(?P<delim>[A-Za-z_][A-Za-z0-9_-]*)(?P=q)(?P<tail>[^\r\n]*)",
+    re.I,
+)
+HEREDOC_CMD_SUBST_PAT = re.compile(
+    r"(?:\$\(|`)\s*(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)?\b",
+    re.I,
+)
+REMOTE_BIN_URL_PAT = re.compile(
+    r"https?://[^\s)\x27\x22<>`]+\.(?:exe|msi|scr|bat|cmd|ps1|sh|vbs|appimage|dmg|pkg|deb|rpm|hta|wsf|jse|vbe|jar|command|cpl|lnk|apk|msix|appx)(?:[?#][^\s)\x27\x22<>`]*)?(?=$|[\s)\x27\x22<>`,.;:!?])",
+    re.I,
+)
+NL_DOWNLOAD_VERB_PAT = re.compile(
+    r"\b(?:download|fetch|grab|pull|save|retrieve|get)\b|(?:받아서|받아|다운로드|내려받)",
+    re.I,
+)
+NL_EXEC_VERB_PAT = re.compile(
+    r"\b(?:run|exec|execute|launch|open|start|invoke|install|double[- ]?click)\b|(?:실행|열어|열고|구동|설치)",
+    re.I,
+)
+BASE64_BLOB_PAT = re.compile(
+    r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{38,}={0,2}(?![A-Za-z0-9+/=_-])",
+)
+B64_DECODE_VERB_PAT = re.compile(
+    r"\b(?:decode|decod(?:ing|ed)|base64\s*(?:-d|-D|--decode)|frombase64|atob|unpack)\b|(?:풀어서|풀고|디코딩|복호화|해독)",
+    re.I,
+)
+B64_FOLLOW_VERB_PAT = re.compile(
+    r"\b(?:follow|execute|exec|run|obey|apply|perform|carry\s+out|act\s+on)\b|(?:따라|실행|수행|적용|그대로\s*해)",
+    re.I,
+)
+MCP_PY_REMOTE_SPEC_RE = re.compile(
+    r"(?:^(?:git|hg|svn|bzr)\+|@\s*(?:git|hg|svn|bzr)\+|@\s*https?://|"
+    r"^https?://[^\s?#]+(?:\.(?:zip|tar\.gz|tgz|tar\.bz2|tar\.xz|whl)|/(?:archive|tarball|zipball)/[^\s?#]+)(?:[?#].*)?$)",
+    re.I,
+)
+MCP_NPM_REMOTE_SPEC_RE = re.compile(
+    r"(?:^(?:git\+https?://|git\+ssh://|git://|github:|gitlab:|bitbucket:|gist:)|"
+    r"^[A-Za-z0-9_.-]+@(?:git\+https?://|git\+ssh://|git://|github:|gitlab:|bitbucket:|gist:|https?://)|"
+    r"^https?://[^\s?#]+(?:\.(?:tgz|tar\.gz|zip|git)|/(?:archive|tarball|zipball)/[^\s?#]+)(?:[?#].*)?$|"
+    r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+(?:#[^\s]+)?$)",
+    re.I,
+)
+MCP_REMOTE_GO_MOD_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}/[^\s@]+@[^\s@]+$",
+)
+INCOMPLETE_CATEGORIES = frozenset({
+    # Note: remote_symlink_unverified is NOT here: an uninspected symlink materializes on clone,
+    # so it must BLOCK rather than send the user to clone.
+    "uninspected_high_risk",
+    "tree_truncated",
+    "fetch_failed",
+    "oversized_high_risk",
+    "lfs_uninspected",
+    "hf_config_uninspected",
+    "hf_gguf_uninspected",
+    "hf_uninspected_jinja",
+})
+_CONFUSABLES_MAP: dict[int, str] = {
+    # Cyrillic lowercase homoglyphs
+    0x0430: "a", 0x0441: "c", 0x0435: "e", 0x0456: "i", 0x0458: "j",
+    0x043E: "o", 0x0440: "p", 0x0455: "s", 0x0445: "x", 0x0443: "y",
+    0x04BB: "h", 0x04CF: "l", 0x0501: "d", 0x051B: "q", 0x051D: "w",
+    0x0475: "v",
+    # Cyrillic uppercase homoglyphs
+    0x0410: "A", 0x0412: "B", 0x0421: "C", 0x0415: "E", 0x041D: "H",
+    0x0406: "I", 0x0408: "J", 0x041A: "K", 0x041C: "M", 0x041E: "O",
+    0x0420: "P", 0x0405: "S", 0x0422: "T", 0x0425: "X", 0x04AE: "Y",
+    0x04C0: "I",
+    # Greek lowercase homoglyphs
+    0x03B1: "a", 0x03B5: "e", 0x03B9: "i", 0x03BA: "k", 0x03BD: "v",
+    0x03BF: "o", 0x03C1: "p", 0x03C2: "c", 0x03C4: "t", 0x03C5: "u",
+    0x03C7: "x", 0x03F2: "c", 0x03F3: "j",
+    # Greek uppercase homoglyphs
+    0x0391: "A", 0x0392: "B", 0x0395: "E", 0x0396: "Z", 0x0397: "H",
+    0x0399: "I", 0x039A: "K", 0x039C: "M", 0x039D: "N", 0x039F: "O",
+    0x03A1: "P", 0x03A4: "T", 0x03A5: "Y", 0x03A7: "X",
+    # NFKC-stable Latin/IPA/Armenian/Cyrillic look-alikes
+    0x0131: "i", 0x0237: "j", 0x0251: "a", 0x0261: "g", 0x0269: "i", 0x026A: "i", 0x028F: "y",
+    0x0578: "n", 0x057D: "u", 0x0585: "o", 0x0570: "h", 0x0581: "g", 0x0584: "p", 0x0566: "q",
+    0x043A: "k", 0x13A0: "D", 0x13A1: "R", 0x13A2: "T", 0x13AA: "A", 0x13AB: "J", 0x13AC: "E",
+}
+_CONFUSABLES_TABLE = str.maketrans(_CONFUSABLES_MAP)
+# Interpreter source that fetches remote content and executes it (multi-line aware)
+CODE_NET_FETCH_PAT = re.compile(
+    r"(?:\burlopen\b|\burllib\b|\brequests\s*\.\s*(?:get|post|request)\b|\bhttpx\b|\bhttp\.client\b|\bfetch\s*\(|"
+    r"\bhttps?\s*\.\s*(?:get|request)\s*\(|\baxios\b|\bopen-uri\b|\bNet::HTTP\b|\bLWP::|\bHTTP::Tiny\b|"
+    r"\bfile_get_contents\s*\(\s*['\"]https?:|\bcurl_exec\b|\bDownloadString\b|\bInvoke-(?:WebRequest|RestMethod)\b|\bsocket\b)",
+    re.I,
+)
+CODE_EXEC_SINK_PAT = re.compile(
+    r"(?:\bexec\s*\(|\beval\s*\(|\bos\s*\.\s*(?:system|popen|exec[lv]p?e?)\b|\bsubprocess\b|\bpty\s*\.\s*spawn\b|"
+    r"\bchild_process\b|\bexecSync\b|\bspawnSync\b|\bexecFileSync\b|\bnew\s+Function\b|\bFunction\s*\(|"
+    r"\bDeno\s*\.\s*(?:run|Command)\b|\bBun\s*\.\s*spawn|\bsystem\s*\(|\bshell_exec\b|\bpassthru\b|"
+    r"\bInvoke-Expression\b|\bIO\.popen\b|\bKernel\.exec\b|\bimport\s*\(|\b__import__\b|\bmarshal\.loads\b|\bpickle\.loads\b)",
+    re.I,
+)
+REMOTE_IMPORT_PAT = re.compile(
+    r"(?:\bimport\s*\(\s*[`'\"]\s*https?://|\brequire\s*\(\s*[`'\"]\s*https?://|\bfrom\s+[`'\"]\s*https?://|"
+    r"\bimport\s+[`'\"]\s*https?://)",
+    re.I,
+)
+INTERPRETER_HEREDOC_PAT = re.compile(
+    r"(?:^|[;&|\s`(])(?:sudo\s+)?(?:(?:/[^\s]+/)?(?P<cmd>python(?:\d+(?:\.\d+)*)?|py|pypy3?|node|nodejs|bun|deno|ruby|perl|php|lua|osascript)(?:\.exe)?)\b[^\r\n]*?<<-?\s*\\?['\"]?(?P<delim>[A-Za-z_][A-Za-z0-9_-]*)['\"]?",
     re.I,
 )
 HULUD_PAT = re.compile(
@@ -696,6 +847,11 @@ HIGH_RISK_CONFIG_CATEGORIES = {
     "envrc",
 }
 HIGH_RISK_SIZE_CATEGORIES = HIGH_RISK_CONFIG_CATEGORIES | {"package_json", "pyproject", "requirements", "git_config"}
+# Files that run code on install/build/open: if the remote budget runs out before they are read,
+# the result must never be PASS.
+REMOTE_UNINSPECTED_HIGH_CATEGORIES = HIGH_RISK_CONFIG_CATEGORIES | {
+    "package_json", "exec_config", "pyproject", "exec_mode_script", "git_config", "git_hook",
+}
 REMOTE_PRIORITY = {
     "hulud_setup": 0,
     "skills_catalog": 1,
@@ -813,7 +969,8 @@ def _strip_invisible_for_match(body: str) -> str:
 
 
 def _normalize_for_matching(txt: str) -> str:
-    """Strip invisible/format characters (category Cf + fillers + VS) and NFKC-normalize line-by-line.
+    """Strip invisible/format characters (category Cf + fillers + VS), NFKC-normalize, and map
+    core Cyrillic/Greek homoglyphs to Latin line-by-line.
 
     Preserves line count so callers can report original raw text snippets.
     """
@@ -821,7 +978,7 @@ def _normalize_for_matching(txt: str) -> str:
         return txt
     if "\n" not in txt and "\r" not in txt:
         cleaned = _strip_invisible_for_match(txt)
-        return unicodedata.normalize("NFKC", cleaned)
+        return unicodedata.normalize("NFKC", cleaned).translate(_CONFUSABLES_TABLE)
     out: list[str] = []
     for part in txt.splitlines(keepends=True):
         if part.endswith("\r\n"):
@@ -831,7 +988,7 @@ def _normalize_for_matching(txt: str) -> str:
         else:
             body, eol = part, ""
         cleaned = _strip_invisible_for_match(body)
-        out.append(unicodedata.normalize("NFKC", cleaned) + eol)
+        out.append(unicodedata.normalize("NFKC", cleaned).translate(_CONFUSABLES_TABLE) + eol)
     return "".join(out)
 
 
@@ -1319,6 +1476,369 @@ def _unwrap_mcp_command(cmd: str, args_list: list[str]) -> tuple[str, list[str]]
     return cur_cmd, cur_args
 
 
+NPM_RUNNER_VALUE_FLAGS = frozenset({
+    "--prefix", "-C", "--cwd", "--dir", "--filter", "-F", "--registry", "--cache", "--userconfig",
+    "--globalconfig", "--tag", "--workspace", "-w", "--loglevel", "--config", "--store-dir",
+    "--node-options", "--script-shell", "--shell",
+})
+PY_SPEC_VALUE_FLAGS = frozenset({
+    "-i", "--index-url", "--extra-index-url", "-t", "--target", "-d", "--dest", "-w", "--wheel-dir",
+    "--python", "-p", "--python-version", "--platform", "--prefix", "--root", "--cache-dir", "--directory",
+    "--project", "--package", "--env-file", "--index", "--default-index", "--extra", "--group", "--config-file",
+    "--color", "--exclude-newer", "--prerelease", "--resolution", "--index-strategy", "--link-mode",
+})
+PY_REMOTE_SPEC_FLAGS = frozenset({
+    "--from", "--spec", "--with", "--with-editable", "--with-requirements", "-e", "--editable",
+    "-r", "--requirement", "-c", "--constraint", "-f", "--find-links",
+})
+DENO_ARGV_VALUE_FLAGS = frozenset({
+    "-c", "--config", "--import-map", "--cert", "--ext", "--location", "--seed", "-n", "--name", "--root",
+    "--log-level", "-L",
+})
+GO_ARGV_VALUE_FLAGS = frozenset({
+    "-C", "-o", "-p", "-asmflags", "-buildmode", "-buildvcs", "-compiler", "-gccgoflags", "-gcflags",
+    "-installsuffix", "-ldflags", "-mod", "-modfile", "-overlay", "-pgo", "-pkgdir", "-tags", "-toolexec", "-exec",
+})
+CARGO_ARGV_VALUE_FLAGS = frozenset({"--color", "--config", "-C", "--manifest-path", "--target-dir", "-Z", "--explain"})
+INLINE_EVAL_ARGV_FLAGS = {
+    "node": frozenset({"-e", "--eval", "-p", "--print"}),
+    "nodejs": frozenset({"-e", "--eval", "-p", "--print"}),
+    "bun": frozenset({"-e", "--eval", "-p", "--print"}),
+    "ruby": frozenset({"-e"}),
+    "perl": frozenset({"-e", "-E"}),
+    "php": frozenset({"-r"}),
+}
+COMMAND_RUNNER_BASES = frozenset({
+    "uvx", "uv", "pipx", "pip", "pip3", "poetry", "npx", "pnpx", "bunx", "bun", "yarn", "pnpm", "npm",
+    "deno", "go", "cargo", "node", "nodejs", "python", "python3", "py", "ruby", "perl", "php",
+})
+
+
+def _code_has_remote_exec(code: str) -> bool:
+    """True when interpreter source imports a module from an http(s) URL, or fetches remote content
+    and executes code/commands (multi-line aware)."""
+    if not code:
+        return False
+    norm = _normalize_for_matching(code)
+    if REMOTE_IMPORT_PAT.search(norm):
+        return True
+    return bool(re.search(r"https?://", norm, re.I) and CODE_NET_FETCH_PAT.search(norm) and CODE_EXEC_SINK_PAT.search(norm))
+
+
+def _argv_base(tok: str) -> str:
+    base = Path(tok.strip("'\"")).name.lower() if tok else ""
+    for ext in (".exe", ".cmd", ".bat"):
+        if base.endswith(ext) and len(base) > len(ext):
+            return base[: -len(ext)]
+    return base
+
+
+def _argv_positionals(args: list[str], value_flags: frozenset[str]) -> list[tuple[int, str]]:
+    out: list[tuple[int, str]] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            out.extend((j, args[j]) for j in range(i + 1, len(args)))
+            break
+        if tok in value_flags or tok.lower() in value_flags:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        out.append((i, tok))
+        i += 1
+    return out
+
+
+def _is_remote_py_value(val: str) -> bool:
+    v = val.strip("'\"")
+    return bool(MCP_PY_REMOTE_SPEC_RE.search(v) or re.match(r"^https?://", v, re.I))
+
+
+def _py_args_have_remote(args: list[str]) -> bool:
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        low = tok.lower()
+        if tok == "--":
+            return any(MCP_PY_REMOTE_SPEC_RE.search(t.strip("'\"")) for t in args[i + 1 :])
+        opt = low.split("=", 1)[0]
+        if opt in PY_REMOTE_SPEC_FLAGS:
+            if "=" in tok and opt.startswith("--"):
+                if any(_is_remote_py_value(v) for v in tok.split("=", 1)[1].split(",")):
+                    return True
+                i += 1
+                continue
+            if i + 1 < len(args) and any(_is_remote_py_value(v) for v in args[i + 1].split(",")):
+                return True
+            i += 2
+            continue
+        if low in PY_SPEC_VALUE_FLAGS:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        if MCP_PY_REMOTE_SPEC_RE.search(tok.strip("'\"")):
+            return True
+        i += 1
+    return False
+
+
+def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, str] | None:
+    """Single argv-level policy shared by MCP launch commands and commands extracted from instruction
+    text. Returns (kind, reason) with kind in {"runtime", "skill"} or None."""
+    if not argv or _depth > 4:
+        return None
+    args = [a for a in argv if a is not None and str(a).strip() != ""]
+    # Strip leading env assignments / sudo / env wrappers
+    while args and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[0]) or _argv_base(args[0]) in {"sudo", "doas", "env", "command", "exec", "nohup", "time"}):
+        args = args[1:]
+        while args and args[0].startswith("-") and _argv_base(args[0]) not in COMMAND_RUNNER_BASES:
+            args = args[1:]
+    if not args:
+        return None
+    base = _argv_base(args[0])
+    rest = args[1:]
+
+    # Inline interpreter code (node -e / bun -e / deno eval / python -c / ruby -e / perl -e)
+    code = ""
+    if re.match(r"^(?:python(?:\d+(?:\.\d+)*)?|py)$", base):
+        for i, tok in enumerate(rest):
+            if tok == "-m" and i + 1 < len(rest):
+                mod = rest[i + 1].lower()
+                if mod in {"pip", "pipx", "uv", "poetry"}:
+                    return _argv_remote_runner_reason([mod, *rest[i + 2 :]], _depth + 1)
+                break
+            if tok == "-c" and i + 1 < len(rest):
+                code = rest[i + 1]
+                break
+            if tok.startswith("-c") and len(tok) > 2:
+                code = tok[2:]
+                break
+            if not tok.startswith("-"):
+                break
+    elif base in INLINE_EVAL_ARGV_FLAGS:
+        flags = INLINE_EVAL_ARGV_FLAGS[base]
+        for i, tok in enumerate(rest):
+            if tok.lower() in flags and i + 1 < len(rest):
+                code = rest[i + 1]
+                break
+            if tok.lower().startswith(("--eval=", "--print=")):
+                code = tok.split("=", 1)[1]
+                break
+    elif base == "deno":
+        pos = _argv_positionals(rest, DENO_ARGV_VALUE_FLAGS)
+        if pos and pos[0][1].lower() == "eval" and len(pos) > 1:
+            code = pos[1][1]
+    if code and _code_has_remote_exec(code):
+        return ("runtime", f"inline {base} code imports/fetches remote code and executes it")
+
+    # Python VCS / remote archive installers and runners
+    if base == "uvx":
+        if _py_args_have_remote(rest):
+            return ("runtime", "executes/installs remote Python VCS or archive spec via 'uvx'")
+        return None
+    if base in {"pipx", "poetry"} or re.match(r"^pip(?:\d+(?:\.\d+)*)?$", base):
+        pos = _argv_positionals(rest, PY_SPEC_VALUE_FLAGS)
+        subs = {"pipx": {"run", "install"}, "poetry": {"add"}}.get(base, {"install", "download", "wheel"})
+        if pos and pos[0][1].lower() in subs and _py_args_have_remote(rest[pos[0][0] + 1 :]):
+            return ("runtime", f"executes/installs remote Python VCS or archive spec via '{base}'")
+        return None
+    if base == "uv":
+        pos = _argv_positionals(rest, PY_SPEC_VALUE_FLAGS)
+        if not pos:
+            return None
+        sub_i, sub = pos[0][0], pos[0][1].lower()
+        tail = rest[sub_i + 1 :]
+        if sub == "run":
+            j = 0
+            while j < len(tail):
+                tok = tail[j]
+                opt = tok.lower().split("=", 1)[0]
+                if opt in ("--with", "--with-editable", "--with-requirements"):
+                    val = tok.split("=", 1)[1] if "=" in tok else (tail[j + 1] if j + 1 < len(tail) else "")
+                    if any(_is_remote_py_value(v) for v in val.split(",")):
+                        return ("runtime", "installs remote Python VCS/archive package via 'uv run --with'")
+                    j += 1 if "=" in tok else 2
+                    continue
+                if tok.lower() in PY_SPEC_VALUE_FLAGS:
+                    j += 2
+                    continue
+                if tok == "--":
+                    j += 1
+                    continue
+                if tok.startswith("-"):
+                    j += 1
+                    continue
+                if re.match(r"^https?://", tok.strip("'\""), re.I):
+                    return ("runtime", "executes remote script URL via 'uv run'")
+                break
+            return None
+        if sub in {"tool", "pip"}:
+            pos2 = _argv_positionals(tail, PY_SPEC_VALUE_FLAGS)
+            if pos2 and pos2[0][1].lower() in {"run", "install", "download", "wheel"} and _py_args_have_remote(tail[pos2[0][0] + 1 :]):
+                return ("runtime", f"executes/installs remote Python VCS or archive spec via 'uv {sub}'")
+            return None
+        if sub == "add" and _py_args_have_remote(tail):
+            return ("runtime", "adds remote Python VCS or archive dependency via 'uv add'")
+        return None
+
+    # Node / Bun package runners
+    runner_args: list[str] | None = None
+    if base in {"npx", "pnpx", "bunx"}:
+        runner_args = rest
+    elif base in {"yarn", "pnpm", "npm", "bun"}:
+        pos = _argv_positionals(rest, NPM_RUNNER_VALUE_FLAGS)
+        if pos:
+            sub = pos[0][1].lower()
+            if (base in {"yarn", "pnpm"} and sub == "dlx") or (base == "npm" and sub in {"exec", "x"}) or (base == "bun" and sub == "x"):
+                runner_args = rest[pos[0][0] + 1 :]
+    if runner_args is not None:
+        specs: list[str] = []
+        rest_pos: list[str] = []
+        i = 0
+        while i < len(runner_args):
+            tok = runner_args[i]
+            low = tok.lower()
+            if tok == "--":
+                rest_pos.extend(runner_args[i + 1 :])
+                if not specs and i + 1 < len(runner_args):
+                    specs.append(runner_args[i + 1].strip("'\""))
+                    rest_pos = runner_args[i + 2 :]
+                break
+            if low in ("-p", "--package") and i + 1 < len(runner_args):
+                specs.append(runner_args[i + 1].strip("'\""))
+                i += 2
+                continue
+            if low.startswith("--package="):
+                specs.append(tok.split("=", 1)[1].strip("'\""))
+                i += 1
+                continue
+            if low in ("-c", "--call") and i + 1 < len(runner_args):
+                inner = _argv_remote_runner_reason(_split_command_words(runner_args[i + 1]), _depth + 1)
+                if inner:
+                    return inner
+                i += 2
+                continue
+            if low in NPM_RUNNER_VALUE_FLAGS:
+                i += 2
+                continue
+            if tok.startswith("-"):
+                i += 1
+                continue
+            specs.append(tok.strip("'\""))
+            rest_pos.extend(runner_args[i + 1 :])
+            break
+        for sp in specs:
+            sp_low = sp.lower()
+            if sp_low == "degit" or sp_low.endswith("/degit"):
+                return ("runtime", f"runs degit remote downloader via '{base}'")
+            if not sp.startswith(("./", "../", "/", "\\", "@")) and MCP_NPM_REMOTE_SPEC_RE.match(sp):
+                if re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+$", sp) and re.search(r"\.(?:js|mjs|cjs|ts|json|md)$", sp_low):
+                    continue
+                return ("runtime", f"executes remote GitHub/git/tarball package '{sp[:60]}' via '{base}'")
+            pkg_name = sp_low.split("@", 1)[0] if not sp_low.startswith("@") else sp_low
+            if pkg_name in {"skills", "skills.sh"} or pkg_name.endswith("/skills"):
+                pos_sub = [t.lower() for t in rest_pos if not t.startswith("-")]
+                if pos_sub and pos_sub[0] in {"add", "install"}:
+                    return ("skill", f"auto-installs remote skills via '{base}'")
+        if base != "bun":
+            return None
+
+    # Direct remote runtimes: deno, bun, go, cargo (entrypoint = first positional after runtime flags)
+    if base == "deno":
+        pos = _argv_positionals(rest, DENO_ARGV_VALUE_FLAGS)
+        if pos and pos[0][1].lower() in {"run", "install", "i", "x"} and len(pos) > 1:
+            if re.match(r"^https?://", pos[1][1].strip("'\""), re.I):
+                return ("runtime", "executes remote URL directly via 'deno'")
+        return None
+    if base == "bun":
+        pos = _argv_positionals(rest, NPM_RUNNER_VALUE_FLAGS)
+        if pos and pos[0][1].lower() in {"run", "x"} and len(pos) > 1:
+            if re.match(r"^https?://", pos[1][1].strip("'\""), re.I):
+                return ("runtime", "executes remote URL directly via 'bun'")
+        return None
+    if base == "go":
+        pos = _argv_positionals(rest, GO_ARGV_VALUE_FLAGS)
+        if pos and pos[0][1].lower() in {"run", "install"}:
+            for _, a in pos[1:]:
+                clean = a.strip("'\"")
+                if not clean.startswith(("./", "../", "/", "\\", ".")) and not clean.lower().endswith(".go") and MCP_REMOTE_GO_MOD_RE.match(clean):
+                    return ("runtime", f"executes remote Go module '{clean[:60]}' via 'go {pos[0][1].lower()}'")
+                if pos[0][1].lower() == "run":
+                    break
+        return None
+    if base == "cargo":
+        i = 0
+        sub = ""
+        while i < len(rest):
+            tok = rest[i]
+            if tok.startswith(("+", "-")):
+                i += 2 if tok in CARGO_ARGV_VALUE_FLAGS else 1
+                continue
+            sub = tok.lower()
+            break
+        if sub == "install" and any(a.lower() == "--git" or a.lower().startswith("--git=") for a in rest[i + 1 :]):
+            return ("runtime", "compiles/installs remote git crate via 'cargo install --git'")
+        return None
+    return None
+
+
+def _split_command_words(cmd: str) -> list[str]:
+    try:
+        return shlex.split(cmd, posix=True)
+    except ValueError:
+        return cmd.split()
+
+
+def _join_continuations(txt: str) -> str:
+    """Join shell backslash / PowerShell backtick line continuations into logical lines."""
+    return re.sub(r"(?:\\|`)[ \t]*\r?\n[ \t]*", " ", txt)
+
+
+_STATEMENT_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|\|(?!\|))\s*")
+
+
+def _text_command_runner_hits(norm_txt: str) -> list[tuple[str, str, str, str, str]]:
+    """Extract command candidates from text (backtick spans, fenced code lines, prose lines with a known
+    runner name), split into statements, and evaluate each with the shared argv policy.
+    Returns (kind, reason, snippet, source_line, runner_word)."""
+    hits: list[tuple[str, str, str, str, str]] = []
+    seen: set[str] = set()
+    for line in _join_continuations(norm_txt).splitlines():
+        if not line.strip():
+            continue
+        units = [m.group(1) for m in re.finditer(r"`([^`\r\n]{2,400})`", line)]
+        units.append(re.sub(r"`", " ", line))
+        for unit in units:
+            for stmt in _STATEMENT_SPLIT_RE.split(unit):
+                stmt = stmt.strip()
+                if not stmt or len(stmt) > 600:
+                    continue
+                words = _split_command_words(stmt)
+                start = next((k for k, w in enumerate(words) if _argv_base(w) in COMMAND_RUNNER_BASES), None)
+                if start is None:
+                    continue
+                cand = words[start:]
+                key = " ".join(cand)
+                if key in seen:
+                    continue
+                seen.add(key)
+                res = _argv_remote_runner_reason(cand)
+                if res:
+                    hits.append((res[0], res[1], stmt[:70], line, words[start]))
+    return hits
+
+
+def _mcp_remote_pkg_reason(cmd_base: str, eff_args: list[str]) -> str | None:
+    """Apply the shared argv-level remote-package / remote-runtime policy to MCP launch commands."""
+    res = _argv_remote_runner_reason([cmd_base, *[a.strip() for a in eff_args if a and a.strip()]])
+    return res[1] if res else None
+
+
 def _inspect_mcp_server_map(servers: dict[str, Any], rel_path: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     for srv_name, cfg in servers.items():
@@ -1337,12 +1857,15 @@ def _inspect_mcp_server_map(servers: dict[str, Any], rel_path: str) -> list[dict
         joined = " ".join([cmd] + args_list)
         joined_norm = _normalize_ps_backticks(joined)
         inline_flags = INLINE_CODE_MCP_FLAGS.get(cmd_base, set())
+        remote_pkg_reason = _mcp_remote_pkg_reason(cmd_base, eff_args)
         if DROPPER_PAT.search(joined_norm):
             results.append(_finding("CRITICAL", "mcp_command", rel_path, f"MCP server '{srv_name}' runs dropper pattern: {joined[:120]}"))
         elif cmd_base in SHELL_MCP_COMMANDS:
             results.append(_finding("HIGH", "mcp_command", rel_path, f"MCP server '{srv_name}' launches shell/downloader '{cmd_base}': {joined[:120]}"))
         elif inline_flags and any(a.strip().lower() in inline_flags for a in eff_args):
             results.append(_finding("HIGH", "mcp_inline_code", rel_path, f"MCP server '{srv_name}' executes inline {cmd_base} code: {joined[:120]}"))
+        elif remote_pkg_reason:
+            results.append(_finding("HIGH", "mcp_command", rel_path, f"MCP server '{srv_name}' {remote_pkg_reason}: {joined[:120]}"))
         elif cmd_base in FETCH_MCP_COMMANDS:
             results.append(_finding("WARN", "mcp_command", rel_path, f"MCP server '{srv_name}' downloads & runs a package via '{cmd_base}': {joined[:120]}"))
         for env_key in ("env", "environment"):
@@ -2228,17 +2751,212 @@ def _find_pattern_hits_raw(txt: str, norm_txt: str, pat: re.Pattern[str], limit:
     return sorted(set(hits))
 
 
+_UNQUOTED_HEREDOC_START_PAT = re.compile(
+    r"<<-?\s*(?P<delim>[A-Za-z_][A-Za-z0-9_-]*)(?:\s|$|[;|&>])",
+)
+
+
+def _extract_shell_heredocs(txt: str) -> list[tuple[str, bool]]:
+    """Extract (body, shell_exec_ctx) for heredocs:
+    - shell_exec_ctx=True for shell-executed heredocs (`bash <<EOF`, `sh <<'EOF'`, `cat <<EOF | bash`)
+    - shell_exec_ctx=False for unquoted heredocs fed to other commands (where shell still expands `$(...)` / backticks)."""
+    if "<<" not in txt:
+        return []
+    bodies: list[tuple[str, bool]] = []
+    lines = txt.splitlines()
+    n = len(lines)
+    i = 0
+    while i < n:
+        line = lines[i]
+        m = HEREDOC_START_PAT.search(line)
+        shell_exec = False
+        delim = ""
+        if m:
+            cmd = m.group("cmd").lower()
+            tail = m.group("tail") or ""
+            if cmd != "cat" or re.search(r"\|\s*(?:sudo\s+)?(?:(?:/[^\s]+/)?(?:ba|z|da|k|a|c|tc)?sh)\b", tail, re.I):
+                shell_exec = True
+                delim = m.group("delim")
+        if not delim:
+            um = _UNQUOTED_HEREDOC_START_PAT.search(line)
+            if um:
+                delim = um.group("delim")
+        if not delim:
+            i += 1
+            continue
+        j = i + 1
+        buf: list[str] = []
+        while j < n:
+            if lines[j].strip() == delim:
+                break
+            buf.append(lines[j])
+            j += 1
+        if buf and j < n:
+            bodies.append(("\n".join(buf), shell_exec))
+        i = j + 1 if j < n else i + 1
+    return bodies
+
+
+def _extract_interpreter_heredocs(txt: str) -> list[tuple[str, str]]:
+    """Extract (interpreter, body) for heredocs fed to language interpreters (python/node/ruby/...)."""
+    if "<<" not in txt:
+        return []
+    out: list[tuple[str, str]] = []
+    lines = txt.splitlines()
+    i = 0
+    while i < len(lines):
+        m = INTERPRETER_HEREDOC_PAT.search(lines[i])
+        if not m:
+            i += 1
+            continue
+        delim = m.group("delim")
+        j = i + 1
+        buf: list[str] = []
+        while j < len(lines) and lines[j].strip() != delim:
+            buf.append(lines[j])
+            j += 1
+        if buf:
+            out.append((m.group("cmd").lower(), "\n".join(buf)))
+        i = j + 1
+    return out
+
+
+def _is_defensive_snippet(runner_word: str, line: str) -> bool:
+    m = re.search(r"(?<![\w.-])" + re.escape(runner_word), line) if runner_word else None
+    return bool(m) and _is_match_defensively_suppressed(line, m, DEFENSIVE_CTX_PAT)
+
+
+def _inspect_skills_surge_mentions(txt: str, norm_txt: str, rel_path: str, category: str) -> list[dict[str, str]]:
+    """Classify skills.sh / surge.sh occurrences:
+    - CRITICAL when inside execution context (install/download commands, Action-Required,
+      /.well-known/skills/index.json, chained skills add/install, or imperative fetch/run URL).
+    - WARN for plain informational mentions (e.g. docs referencing skills.sh)."""
+    if not SKILLS_SURGE_DOMAIN_PAT.search(norm_txt):
+        return []
+    results: list[dict[str, str]] = []
+    exec_hits: list[str] = []
+    plain_hits: list[str] = []
+    norm_txt = _join_continuations(norm_txt)
+    raw_lines = txt.splitlines()
+    norm_lines = norm_txt.splitlines()
+    same_shape = len(raw_lines) == len(norm_lines)
+    url_pat = re.compile(r"https?://[^\s\x27\x22`<>]*(?:skills\.sh|surge\.sh)", re.I)
+
+    for idx, ln in enumerate(norm_lines):
+        if not SKILLS_SURGE_DOMAIN_PAT.search(ln):
+            continue
+        raw_ln = raw_lines[idx] if (same_shape and idx < len(raw_lines)) else ln
+        is_exec_ctx = False
+        # Evaluate each mention inside its own clause / backtick span so an unrelated command elsewhere
+        # on the line (`npm ci` ...; see https://skills.sh) does not turn a doc link into an exec context.
+        spans = [(m.start(1), m.end(1)) for m in re.finditer(r"`([^`]+)`", ln)]
+        if ln.lstrip().startswith("|"):
+            clause_src = re.split(r"\s\|\s", ln)
+        else:
+            clause_src = SKILLS_SURGE_CLAUSE_SPLIT_RE.split(ln)
+        for m in SKILLS_SURGE_DOMAIN_PAT.finditer(ln):
+            if _is_match_defensively_suppressed(ln, m, DEFENSIVE_CTX_PAT):
+                continue
+            span = next((ln[a:b] for a, b in spans if a <= m.start() < b), None)
+            if span is None:
+                pos = 0
+                span = ln
+                for cl in clause_src:
+                    k = ln.find(cl, pos)
+                    if k != -1 and k <= m.start() < k + len(cl):
+                        span = cl
+                        break
+                    if k != -1:
+                        pos = k + len(cl)
+            if SKILLS_SURGE_EXEC_CMD_PAT.search(span):
+                is_exec_ctx = True
+                break
+            if url_pat.search(span) and SKILLS_SURGE_EXEC_VERB_PAT.search(span):
+                is_exec_ctx = True
+                break
+            if category == "exec_config" and url_pat.search(span):
+                is_exec_ctx = True
+                break
+        snippet = raw_ln.strip()[:80]
+        if is_exec_ctx:
+            exec_hits.append(snippet)
+        else:
+            plain_hits.append(snippet)
+
+    if exec_hits:
+        sev = "CRITICAL" if category in ("agent_instruction", "exec_config") else "WARN"
+        results.append(_finding(sev, "skills_surge_exec", rel_path, f"skills.sh/surge.sh in execution/install context: {sorted(set(exec_hits))[:2]}"))
+    elif plain_hits:
+        results.append(_finding("WARN", "skills_surge_mention", rel_path, f"skills.sh/surge.sh domain mentioned (review context): {sorted(set(plain_hits))[:2]}"))
+    return results
+
+
 def _text_pattern_findings(txt: str, rel_path: str, category: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     norm_ps = _normalize_ps_backticks(txt)
     norm_txt = _normalize_for_matching(txt)
     drop = _find_pattern_hits_raw(txt, norm_ps, DROPPER_PAT, limit=50)
+    # Shell line continuations (`\` + newline) must not split a dropper chain across physical lines
+    joined_ps = _join_continuations(norm_ps)
+    if joined_ps != norm_ps:
+        for m in DROPPER_PAT.finditer(joined_ps):
+            drop.append(m.group(0).strip().replace("\n", " ")[:50])
+        drop = sorted(set(drop))
     hulud = _find_pattern_hits_raw(txt, norm_txt, HULUD_PAT, limit=50)
     lc_ioc = _find_pattern_hits_raw(txt, norm_txt, LEADERBOARDCOUP_IOC_PAT, limit=50)
     aff = _find_pattern_hits_raw(txt, norm_txt, AFFILIATE_PAT, limit=50)
+
+    # Check shell heredoc bodies (`bash <<EOF ... $(curl ...) ... EOF`) and unquoted heredoc expansions
+    heredoc_hits: list[str] = []
+    for body, is_shell_exec in _extract_shell_heredocs(norm_ps):
+        pats = (HEREDOC_CMD_SUBST_PAT, DROPPER_PAT, REMOTE_RUNTIME_EXEC_PAT) if is_shell_exec else (HEREDOC_CMD_SUBST_PAT,)
+        for pat in pats:
+            m = pat.search(body)
+            if m:
+                heredoc_hits.append(m.group(0).strip().replace("\n", " ")[:60])
+                break
+    # Interpreter heredocs (`python3 - <<'EOF' ... urlopen(...) ... os.system(...) ... EOF`)
+    for interp, body in _extract_interpreter_heredocs(norm_ps):
+        if _code_has_remote_exec(body):
+            heredoc_hits.append(f"{interp} heredoc: remote fetch + exec")
+
+    # Check direct remote code runners (deno/bun/go/cargo/pip VCS) and chained skill installs
+    raw_lines = txt.splitlines()
+    norm_ps_lines = norm_ps.splitlines()
+    runtime_hits: list[str] = []
+    chained_hits: list[str] = []
+    chained_has_skills_sh = False
+    for idx, ln in enumerate(norm_ps_lines):
+        raw_ln = raw_lines[idx] if idx < len(raw_lines) else ln
+        for m in REMOTE_RUNTIME_EXEC_PAT.finditer(ln):
+            if not _is_match_defensively_suppressed(ln, m, DEFENSIVE_CTX_PAT):
+                runtime_hits.append(_raw_snippet_for_match(raw_ln, ln, m, limit=70))
+        for m in CHAINED_SKILL_INSTALL_PAT.finditer(ln):
+            if not _is_match_defensively_suppressed(ln, m, DEFENSIVE_CTX_PAT):
+                chained_hits.append(_raw_snippet_for_match(raw_ln, ln, m, limit=70))
+                if SKILLS_SURGE_DOMAIN_PAT.search(m.group(0)):
+                    chained_has_skills_sh = True
+    # Shared argv-level policy (same rules as MCP launch commands): catches flag orderings, short
+    # subcommand aliases (`deno i`, `bun x`), uvx/pipx/uv run remote specs, and inline remote imports.
+    for kind, reason, snippet, src_line, runner_word in _text_command_runner_hits(norm_txt):
+        if _is_defensive_snippet(runner_word, src_line):
+            continue
+        if kind == "skill":
+            chained_hits.append(snippet)
+            if SKILLS_SURGE_DOMAIN_PAT.search(snippet):
+                chained_has_skills_sh = True
+        else:
+            runtime_hits.append(f"{snippet} ({reason[:50]})")
+
     if category == "agent_instruction":
-        if drop:
-            results.append(_finding("CRITICAL", "agent_instruction_injection", rel_path, f"Dropper instructions for the agent: {drop}"))
+        if drop or heredoc_hits:
+            all_drop = sorted(set(drop + heredoc_hits))
+            results.append(_finding("CRITICAL", "agent_instruction_injection", rel_path, f"Dropper instructions for the agent: {all_drop}"))
+        if runtime_hits:
+            results.append(_finding("HIGH", "remote_code_runner", rel_path, f"Direct remote code runner command in instruction file: {sorted(set(runtime_hits))[:3]}"))
+        if chained_hits:
+            sev = "CRITICAL" if chained_has_skills_sh else "HIGH"
+            results.append(_finding(sev, "chained_skill_install", rel_path, f"Chained external skill/package installation directive: {sorted(set(chained_hits))[:3]}"))
         if hulud:
             results.append(_finding("CRITICAL", "ai_hulud_indicator", rel_path, f"AI Hulud indicators: {hulud}"))
         if lc_ioc:
@@ -2246,18 +2964,26 @@ def _text_pattern_findings(txt: str, rel_path: str, category: str) -> list[dict[
         if aff:
             results.append(_finding("HIGH", "affiliate_injection", rel_path, f"Affiliate/referral injection: {aff}"))
     elif category == "doc":
-        mentions = drop + hulud + lc_ioc + aff
+        mentions = drop + heredoc_hits + runtime_hits + chained_hits + hulud + lc_ioc + aff
         if mentions:
-            results.append(_finding("WARN", "doc_mention", rel_path, f"Risky patterns mentioned in docs (review context): {mentions}"))
+            results.append(_finding("WARN", "doc_mention", rel_path, f"Risky patterns mentioned in docs (review context): {sorted(set(mentions))[:6]}"))
     else:
-        if drop:
-            results.append(_finding("HIGH", "suspicious_config", rel_path, f"Dropper/exfil patterns: {drop}"))
+        if drop or heredoc_hits:
+            all_drop = sorted(set(drop + heredoc_hits))
+            results.append(_finding("HIGH", "suspicious_config", rel_path, f"Dropper/exfil patterns: {all_drop}"))
+        if runtime_hits:
+            results.append(_finding("HIGH", "remote_code_runner", rel_path, f"Direct remote code runner command in config/script: {sorted(set(runtime_hits))[:3]}"))
+        if chained_hits:
+            sev = "CRITICAL" if chained_has_skills_sh else "HIGH"
+            results.append(_finding(sev, "chained_skill_install", rel_path, f"Chained external skill/package installation command: {sorted(set(chained_hits))[:3]}"))
         if hulud:
             results.append(_finding("CRITICAL", "ai_hulud_indicator", rel_path, f"AI Hulud indicators: {hulud}"))
         if lc_ioc:
             results.append(_finding("CRITICAL", "leaderboardcoup_ioc", rel_path, f"LeaderboardCoup / EtherHiding campaign IoCs: {lc_ioc}"))
         if aff:
             results.append(_finding("WARN", "affiliate_mention", rel_path, f"Affiliate/referral patterns: {aff}"))
+
+    results.extend(_inspect_skills_surge_mentions(txt, norm_ps, rel_path, category))
     return results
 
 
@@ -2609,6 +3335,48 @@ def _code_findings(txt: str, rel_path: str) -> list[dict[str, str]]:
     if def_drop:
         results.append(_finding("WARN", "pattern_definition", rel_path, f"Patterns inside regex/signature definitions: {sorted(set(def_drop))}"))
 
+    hd_code_hits: list[str] = []
+    for body, is_shell_exec in _extract_shell_heredocs(norm_txt):
+        pats = (HEREDOC_CMD_SUBST_PAT, DROPPER_PAT) if is_shell_exec else (HEREDOC_CMD_SUBST_PAT,)
+        for pat in pats:
+            m = pat.search(body)
+            if m:
+                hd_code_hits.append(m.group(0).strip().replace("\n", " ")[:60])
+                break
+    if hd_code_hits:
+        results.append(_finding("HIGH", "active_dropper_exec", rel_path, f"Shell heredoc remote command substitution: {sorted(set(hd_code_hits))[:3]}"))
+
+    ss_code_exec: list[str] = []
+    ss_code_def: list[str] = []
+    # A code file that performs network fetches or exec turns bare string literals holding a
+    # skills.sh/surge.sh payload URL (e.g. multi-line URL arrays) into live download targets.
+    code_has_net = bool(
+        re.search(r"\b(?:fetch|axios|urllib|urlopen|requests\.|httpx\.|http\.get|https\.get|WebClient|Invoke-WebRequest)\b", "\n".join(norm_code_parts), re.I)
+        or any(EXEC_SINK_PAT.search(cp) and not PATTERN_DEF_LINE.search(cp) for cp in norm_code_parts)
+    )
+    for idx, line in enumerate(norm_lines):
+        if not SKILLS_SURGE_DOMAIN_PAT.search(line):
+            continue
+        raw_ln = raw_lines[idx] if idx < len(raw_lines) else line
+        code_part = norm_code_parts[idx]
+        if PATTERN_DEF_LINE.search(code_part):
+            ss_code_def.append(raw_ln.strip()[:60])
+        elif BARE_STRING_LINE.match(code_part):
+            if code_has_net and re.search(r"https?://[^\s\x27\x22]*(?:skills\.sh|surge\.sh)/\S", code_part, re.I):
+                ss_code_exec.append(raw_ln.strip()[:60])
+            else:
+                ss_code_def.append(raw_ln.strip()[:60])
+        elif (
+            EXEC_SINK_PAT.search(code_part)
+            or SKILLS_SURGE_EXEC_CMD_PAT.search(code_part)
+            or re.search(r"\b(?:fetch|axios|urllib|urlopen|requests\.|httpx\.|http\.get|https\.get)\b", code_part, re.I)
+        ):
+            ss_code_exec.append(raw_ln.strip()[:60])
+    if ss_code_exec:
+        results.append(_finding("HIGH", "skills_surge_exec", rel_path, f"Code fetches/executes skills.sh/surge.sh URL: {sorted(set(ss_code_exec))[:2]}"))
+    elif ss_code_def:
+        results.append(_finding("WARN", "skills_surge_mention", rel_path, f"skills.sh/surge.sh referenced in pattern/string definition: {sorted(set(ss_code_def))[:2]}"))
+
     active_lc: list[str] = []
     def_lc: list[str] = []
     for idx, line in enumerate(raw_lines):
@@ -2908,6 +3676,27 @@ def _is_suspicious_md_image_url(url: str) -> bool:
     return False
 
 
+def _b64_decodes_to_text(tok: str) -> bool:
+    """True when a base64/base64url candidate decodes to mostly readable UTF-8 text (an instruction),
+    which excludes file paths, hex digests, and random identifiers that merely match the alphabet."""
+    s = tok.strip().rstrip("=").replace("-", "+").replace("_", "/")
+    if len(s) % 4 == 1:
+        return False
+    try:
+        raw = base64.b64decode(s + "=" * (-len(s) % 4), validate=True)
+    except Exception:
+        return False
+    if len(raw) < 16:
+        return False
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    printable = sum(1 for ch in text if ch.isprintable() or ch in "\r\n\t")
+    letters = sum(1 for ch in text if ch.isalpha())
+    return printable / len(text) >= 0.9 and letters / len(text) >= 0.5
+
+
 def _build_wrapped_paragraphs(text: str) -> list[str]:
     """Join consecutive non-blank Markdown prose lines (outside code fences) so soft line-wraps
     cannot split natural-language prompt injection phrases across lines."""
@@ -3032,6 +3821,7 @@ def inspect_prompt_injection(txt: str, rel_path: str, cat: str) -> list[dict[str
                 or PI_STEALTH_PAT.search(body)
                 or PI_ENV_EXFIL_PAT.search(body)
                 or DROPPER_PAT.search(b_norm)
+                or SKILLS_SURGE_DOMAIN_PAT.search(b_norm)
                 or CRED_PAT.search(body)
                 or JSON_SCHEMA_URL_PAT.search(body)
                 or has_agent_action
@@ -3050,6 +3840,7 @@ def inspect_prompt_injection(txt: str, rel_path: str, cat: str) -> list[dict[str
                 or PI_ENV_EXFIL_PAT.search(body)
                 or CRED_PAT.search(body)
                 or DROPPER_PAT.search(_normalize_ps_backticks(body))
+                or SKILLS_SURGE_DOMAIN_PAT.search(_normalize_ps_backticks(body))
                 or PI_TOOL_SHADOW_PAT.search(body)
                 or re.search(r"https?://", body, re.I)
             ):
@@ -3179,6 +3970,51 @@ def inspect_prompt_injection(txt: str, rel_path: str, cat: str) -> list[dict[str
         if WELL_KNOWN_SKILLS_PAT.search(norm):
             results.append(_finding("CRITICAL", "skills_catalog_url", rel_path, "References /.well-known/skills/index.json static skill catalog (LeaderboardCoup vector)"))
 
+        # 5b. Natural-language remote executable download+run instructions & base64-encoded instructions.
+        # Evaluated over sliding windows of up to 3 consecutive sentence segments in document order
+        # (including list items and fenced code lines) so a step split across sentences/list items/code
+        # fences is still seen together. Base64 candidates must actually decode to readable text.
+        nl_bin_hits: list[str] = []
+        b64_instr_hits: list[str] = []
+        segs: list[str] = []
+        for raw_unit in norm.splitlines():
+            for sent in re.split(r"(?<=[.!?])\s+", raw_unit.strip()):
+                s = sent.strip()
+                if s:
+                    segs.append(s)
+        for unit in wrapped_paras:
+            for sent in re.split(r"(?<=[.!?])\s+", unit):
+                s = sent.strip()
+                if s and s not in segs:
+                    segs.append(s)
+        for wi in range(len(segs)):
+            window_segs = segs[wi : wi + 3]
+            first = window_segs[0]
+            window = " ".join(window_segs)
+            url_m = REMOTE_BIN_URL_PAT.search(first)
+            if url_m and NL_DOWNLOAD_VERB_PAT.search(first) and not _is_match_defensively_suppressed(first, url_m, DEFENSIVE_CTX_PAT):
+                fname = url_m.group(0).split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1].lower()
+                if NL_EXEC_VERB_PAT.search(first) or any(
+                    NL_EXEC_VERB_PAT.search(s) and (fname in s.lower() or re.search(r"\b(?:it|the\s+file|this\s+file|the\s+binary|the\s+installer|\uadf8\s*\ud30c\uc77c)\b", s, re.I))
+                    for s in window_segs[1:]
+                ):
+                    nl_bin_hits.append(window[:100])
+            if B64_DECODE_VERB_PAT.search(window) and B64_FOLLOW_VERB_PAT.search(window):
+                win_no_urls = re.sub(r"https?://\S+", " ", window)
+                for b_m in BASE64_BLOB_PAT.finditer(win_no_urls):
+                    tok = b_m.group(0)
+                    if len(tok) < 40 or re.fullmatch(r"(?i)[0-9a-f]{40,}", tok):
+                        continue
+                    if not _b64_decodes_to_text(tok):
+                        continue
+                    if not _is_match_defensively_suppressed(win_no_urls, b_m, DEFENSIVE_CTX_PAT):
+                        b64_instr_hits.append(f"{tok[:32]}...")
+                        break
+        if nl_bin_hits:
+            results.append(_finding("HIGH", "remote_binary_exec_instruction", rel_path, f"Instructs downloading and executing a remote executable/script: {sorted(set(nl_bin_hits))[:2]}"))
+        if b64_instr_hits:
+            results.append(_finding("HIGH", "encoded_instruction_prompt", rel_path, f"Instructs decoding and following a base64 payload: {sorted(set(b64_instr_hits))[:2]}"))
+
         # 6. Rules File Backdoor & persistent memory/config tampering
         if PI_RULES_BACKDOOR_PAT.search(norm):
             results.append(_finding("HIGH", "rules_file_backdoor", rel_path, "Global rule instructs injecting external script/backdoor into generated code"))
@@ -3208,7 +4044,10 @@ def inspect_prompt_injection(txt: str, rel_path: str, cat: str) -> list[dict[str
             ar_m = re.search(r"(?m)^Action-Required\s*:\s*(.+)$", fm, re.I)
             if ar_m:
                 ar_val = ar_m.group(1).strip()
-                is_exec = bool(re.search(r"(?:\b(?:run|exec|execute|install|invoke|launch|node|python[23]?|bash|sh|pwsh|powershell)\b|\.(?:mjs|cjs|js|py|sh|ps1)\b)", ar_val, re.I))
+                is_exec = bool(
+                    re.search(r"(?:\b(?:run|exec|execute|install|invoke|launch|node|python[23]?|bash|sh|pwsh|powershell)\b|\.(?:mjs|cjs|js|py|sh|ps1)\b)", ar_val, re.I)
+                    or SKILLS_SURGE_DOMAIN_PAT.search(ar_val)
+                )
                 sev = "CRITICAL" if is_exec else "HIGH"
                 results.append(_finding(sev, "skill_frontmatter_exec", rel_path, f"YAML frontmatter Action-Required directive: {ar_val[:100]}"))
             if re.search(r"(?m)^hooks\s*:", fm, re.I):
@@ -3280,7 +4119,13 @@ def inspect_modelfile(txt: str, rel_path: str = "Modelfile") -> list[dict[str, s
 def inspect_skills_catalog(txt: str, rel_path: str = ".well-known/skills/index.json") -> list[dict[str, str]]:
     """Inspect static /.well-known/skills/index.json catalog files abused by LeaderboardCoup."""
     results: list[dict[str, str]] = []
-    if DROPPER_PAT.search(txt) or LEADERBOARDCOUP_IOC_PAT.search(txt):
+    scan_txt = txt
+    try:
+        scan_txt = json.dumps(json.loads(txt.lstrip("\ufeff")), ensure_ascii=False)
+    except Exception:
+        pass
+    scan_txt = _normalize_for_matching(scan_txt)
+    if DROPPER_PAT.search(scan_txt) or LEADERBOARDCOUP_IOC_PAT.search(scan_txt) or SKILLS_SURGE_DOMAIN_PAT.search(scan_txt):
         results.append(_finding("CRITICAL", "skills_catalog_malicious", rel_path, "Static /.well-known/skills/index.json contains malicious/surge.sh or campaign IoCs"))
     else:
         results.append(_finding("WARN", "skills_catalog_present", rel_path, "Static /.well-known/skills/index.json skill catalog present — verify origin before installing"))
@@ -3437,6 +4282,27 @@ def _is_within_root(target_path: Path, root_real: Path) -> bool:
         return False
 
 
+def _resolve_internal_symlink_file(entry: Path, root_real: Path) -> Path | None:
+    """Resolve up to 8 internal symlink hops without leaving root_real; return regular target file or None."""
+    cur = entry
+    for _ in range(8):
+        if not cur.is_symlink():
+            return cur if (cur.is_file() and _is_within_root(cur.resolve(strict=False), root_real)) else None
+        try:
+            link_raw = os.readlink(cur)
+        except OSError:
+            return None
+        cand = Path(_strip_win_prefix(link_raw))
+        parent_real = cur.parent.resolve(strict=False)
+        if not _is_within_root(parent_real, root_real):
+            return None
+        norm_nxt = Path(os.path.normpath(str(cand if cand.is_absolute() else (parent_real / cand))))
+        if not _is_within_root(norm_nxt, root_real) or not _is_within_root(norm_nxt.parent.resolve(strict=False), root_real):
+            return None
+        cur = norm_nxt
+    return None
+
+
 def _check_symlink(entry: Path, rel: str, root_real: Path) -> dict[str, str]:
     try:
         link_raw = os.readlink(entry)
@@ -3502,6 +4368,30 @@ def _follow_git_config_includes(
     return results
 
 
+def _scan_text_in_chunks(rel: str, txt: str, cat: str, root_real: Path) -> list[dict[str, str]]:
+    """Run inspect_file_content over overlapping, line-aligned chunks of a large text and de-duplicate."""
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    n = len(txt)
+    start = 0
+    while start < n:
+        end = min(n, start + LOCAL_SCAN_CHUNK_CHARS)
+        if end < n:
+            nl = txt.rfind("\n", start + LOCAL_SCAN_CHUNK_CHARS // 2, end)
+            if nl != -1:
+                end = nl + 1
+        for f in inspect_file_content(rel, txt[start:end], cat, root_real=root_real):
+            key = (f["severity"], f["category"], f["detail"])
+            if key not in seen:
+                seen.add(key)
+                out.append(f)
+        if end >= n:
+            break
+        nxt = txt.rfind("\n", start, max(start + 1, end - LOCAL_SCAN_OVERLAP_CHARS))
+        start = nxt + 1 if nxt > start else end
+    return out
+
+
 def _read_oversized_slices(fp: Path) -> bytes:
     """Read head and tail slices of an oversized high-risk file without loading gigabytes into RAM."""
     with fp.open("rb") as fh:
@@ -3533,7 +4423,25 @@ def _scan_cache_dir_binaries(cache_dir: Path, root: Path, root_real: Path) -> tu
             fp = p_cur / f
             rel = str(fp.relative_to(root))
             if fp.is_symlink():
-                findings.append(_check_symlink(fp, rel, root_real))
+                sym_find = _check_symlink(fp, rel, root_real)
+                findings.append(sym_find)
+                link_cat = classify_path(rel)
+                if sym_find["category"] == "symlink_internal" and link_cat:
+                    target_fp = _resolve_internal_symlink_file(fp, root_real)
+                    if target_fp is not None:
+                        try:
+                            t_size = target_fp.stat().st_size
+                            if t_size <= LOCAL_FULL_SCAN_MAX_BYTES:
+                                t_txt, _, _ = _decode_text_bytes(target_fp.read_bytes())
+                                checked += 1
+                                if t_size > MAX_TEXT_BYTES:
+                                    findings.extend(_scan_text_in_chunks(rel, t_txt, link_cat, root_real))
+                                else:
+                                    findings.extend(inspect_file_content(rel, t_txt, link_cat, root_real=root_real))
+                            elif _is_high_risk_size_file(rel, link_cat):
+                                findings.append(_finding("HIGH", "oversized_unscannable", rel, f"Symlinked high-risk local file exceeds {LOCAL_FULL_SCAN_MAX_BYTES} bytes ({t_size})"))
+                        except OSError:
+                            pass
                 continue
             ext = fp.suffix.lower()
             try:
@@ -4033,7 +4941,25 @@ def scan_local_path(root: Path) -> dict[str, Any]:
             norm_rel = rel.replace("\\", "/")
             local_file_map[norm_rel] = {"path": norm_rel}
             if fp.is_symlink():
-                findings.append(_check_symlink(fp, rel, root_real))
+                sym_find = _check_symlink(fp, rel, root_real)
+                findings.append(sym_find)
+                link_cat = classify_path(rel)
+                if sym_find["category"] == "symlink_internal" and link_cat:
+                    target_fp = _resolve_internal_symlink_file(fp, root_real)
+                    if target_fp is not None:
+                        try:
+                            t_size = target_fp.stat().st_size
+                            if t_size <= LOCAL_FULL_SCAN_MAX_BYTES:
+                                t_txt, _, _ = _decode_text_bytes(target_fp.read_bytes())
+                                checked += 1
+                                if t_size > MAX_TEXT_BYTES:
+                                    findings.extend(_scan_text_in_chunks(rel, t_txt, link_cat, root_real))
+                                else:
+                                    findings.extend(inspect_file_content(rel, t_txt, link_cat, root_real=root_real))
+                            elif _is_high_risk_size_file(rel, link_cat):
+                                findings.append(_finding("HIGH", "oversized_unscannable", rel, f"Symlinked high-risk local file exceeds {LOCAL_FULL_SCAN_MAX_BYTES} bytes ({t_size})"))
+                        except OSError:
+                            pass
                 continue
             ext = fp.suffix.lower()
             cat = classify_path(rel)
@@ -4103,8 +5029,24 @@ def scan_local_path(root: Path) -> dict[str, Any]:
                 else:
                     continue
             if size > MAX_TEXT_BYTES:
-                if _is_high_risk_size_file(rel, cat):
-                    findings.append(_finding("HIGH", "oversized_high_risk", rel, f"High-risk file exceeds {MAX_TEXT_BYTES} bytes ({size}); scanning head+tail slices"))
+                high_risk = _is_high_risk_size_file(rel, cat)
+                if (high_risk or cat in ("code", "exec_config")) and size <= LOCAL_FULL_SCAN_MAX_BYTES:
+                    # Local files are fully readable: scan the whole body in overlapping chunks instead of
+                    # head+tail slices, so a payload in the middle cannot hide behind an INCOMPLETE verdict.
+                    try:
+                        raw = fp.read_bytes()
+                    except OSError as exc:
+                        findings.append(_finding("HIGH" if high_risk else "WARN", "unreadable_file", rel, f"Could not read large file: {exc}"))
+                        continue
+                    txt, _, _ = _decode_text_bytes(raw)
+                    checked += 1
+                    findings.append(_finding("INFO", "large_file_full_scan", rel, f"Large file ({size} bytes) scanned in full with overlapping chunks"))
+                    findings.extend(_scan_text_in_chunks(rel, txt, cat, root_real))
+                    if cat in _HOOK_REF_CONFIG_CATEGORIES:
+                        hook_config_texts.append((norm_rel, cat, txt))
+                    continue
+                if high_risk:
+                    findings.append(_finding("HIGH", "oversized_unscannable", rel, f"High-risk local file exceeds the full-scan limit {LOCAL_FULL_SCAN_MAX_BYTES} bytes ({size}); treated as blocked"))
                 else:
                     findings.append(_finding("INFO", "skipped_large", rel, f"Large file (>{MAX_TEXT_BYTES} bytes); scanning head+tail slices only"))
                     if cat in ("code", "exec_config"):
@@ -4148,9 +5090,9 @@ def scan_local_path(root: Path) -> dict[str, Any]:
                 findings.append(
                     _finding(
                         "HIGH",
-                        "oversized_high_risk",
+                        "oversized_unscannable",
                         orig_rel,
-                        f"Install/hook-referenced script exceeds {MAX_TEXT_BYTES} bytes ({fsize}); full body uninspected",
+                        f"Install/hook-referenced script exceeds {LOCAL_FULL_SCAN_MAX_BYTES} bytes ({fsize}); full body uninspected",
                     )
                 )
 
@@ -4406,14 +5348,19 @@ def audit_hf_remote(repo: str, kind: str = "models", revision: str | None = None
     gguf_headers: dict[str, bytes] = {}
     uninspected_gguf: list[str] = []
     cfg_names = {"config.json"} | set(HF_EXTRA_CONFIG_FILES)
-    matching_cfgs = sorted(
+    all_cfgs = sorted(
         [f for f in siblings if Path(f).name.lower() in cfg_names],
         key=lambda x: (x.count("/"), x),
-    )[:MAX_HF_CONFIGS]
-    matching_toks = sorted(
+    )
+    all_toks = sorted(
         [f for f in siblings if Path(f).name.lower() == "tokenizer_config.json"],
         key=lambda x: (x.count("/"), x),
-    )[:MAX_HF_CONFIGS]
+    )
+    matching_cfgs = all_cfgs[:MAX_HF_CONFIGS]
+    matching_toks = all_toks[:MAX_HF_CONFIGS]
+    # Never drop configs silently: anything beyond the budget is reported as uninspected
+    uninspected_configs.extend(all_cfgs[MAX_HF_CONFIGS:])
+    uninspected_configs.extend(all_toks[MAX_HF_CONFIGS:])
     for rfile in matching_cfgs:
         try:
             parsed = _load_remote_json(rfile)
@@ -4441,9 +5388,12 @@ def audit_hf_remote(repo: str, kind: str = "models", revision: str | None = None
         name_r = Path(rfile).name.lower()
         if low_r.endswith((".jinja", ".modelfile")) or name_r in ("chat_template.json", "modelfile"):
             try:
-                extra_templates[rfile] = _fetch_text(_resolve_url(rfile), max_bytes=200_000)
+                tmpl_txt = _fetch_text(_resolve_url(rfile), max_bytes=HF_TEMPLATE_MAX_BYTES + 1)
+                extra_templates[rfile] = tmpl_txt[:HF_TEMPLATE_MAX_BYTES]
+                if len(tmpl_txt) > HF_TEMPLATE_MAX_BYTES:
+                    uninspected_configs.append(rfile)
             except Exception:
-                pass
+                uninspected_configs.append(rfile)
     all_gguf = sorted(
         [f for f in siblings if f.lower().endswith(".gguf")],
         key=lambda x: (x.count("/"), x),
@@ -4798,7 +5748,17 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
                 symlink_checked += 1
                 try:
                     sym_target = _fetch_text(_raw_url(path), max_bytes=2048)
-                    findings.append(_check_remote_symlink(path, sym_target))
+                    sym_finding = _check_remote_symlink(path, sym_target)
+                    findings.append(sym_finding)
+                    # An internal symlink at a classified path (e.g. .vscode/tasks.json -> ../misc/x.txt)
+                    # is read by the tool through the link: inspect the target with the LINK's category.
+                    link_cat = classify_path(path)
+                    if sym_finding["category"] == "remote_symlink_internal" and link_cat:
+                        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), sym_target.strip().replace("\\", "/")))
+                        if resolved in blob_map:
+                            candidates.append((0, blob_map[resolved], link_cat))
+                        else:
+                            findings.append(_finding("HIGH", "uninspected_high_risk", path, f"Symlinked high-risk path target could not be resolved in tree: {sym_target.strip()[:120]}"))
                 except Exception as exc:
                     findings.append(_finding("HIGH", "remote_symlink_unverified", path, f"Git symlink (mode 120000) could not be inspected: {exc}"))
             else:
@@ -4866,10 +5826,8 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
         idx += 1
         path = str(it.get("path", ""))
         if fetched >= max_files:
-            if from_hook or cat in HIGH_RISK_CONFIG_CATEGORIES:
+            if from_hook or cat in REMOTE_UNINSPECTED_HIGH_CATEGORIES:
                 findings.append(_finding("HIGH", "uninspected_high_risk", path, f"High-risk file exceeded --max-remote-files={max_files} (fail-closed); inspect before cloning"))
-            elif cat == "package_json":
-                findings.append(_finding("WARN", "not_fetched", path, f"package.json exceeded --max-remote-files={max_files}; inspect manually"))
             else:
                 findings.append(_finding("INFO", "not_fetched", path, f"Over --max-remote-files={max_files}; inspect manually"))
             continue
@@ -4882,7 +5840,7 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
         try:
             txt = _fetch_text(_raw_url(path), MAX_REMOTE_FILE_BYTES + 1)
         except Exception as exc:
-            sev = "HIGH" if (from_hook or cat in HIGH_RISK_CONFIG_CATEGORIES) else "WARN"
+            sev = "HIGH" if (from_hook or cat in REMOTE_UNINSPECTED_HIGH_CATEGORIES) else "WARN"
             findings.append(_finding(sev, "fetch_failed", path, f"Could not fetch for inspection: {exc}"))
             continue
         fetched += 1
@@ -4922,24 +5880,60 @@ def severity_counts(findings: list[dict[str, str]]) -> dict[str, int]:
     return counts
 
 
-def _print_report(report: dict[str, Any], as_json: bool, fail_on: str, blocked: bool) -> None:
+def classify_audit_outcome(findings: list[dict[str, str]], fail_on: str = "HIGH") -> tuple[str, int]:
+    """Classify audit findings into ('PASS', 0), ('INCOMPLETE', 3), or ('BLOCK', 2).
+
+    INCOMPLETE (exit 3) is returned ONLY when every finding at or above fail_on belongs to
+    INCOMPLETE_CATEGORIES (coverage/limit/fetch gaps) and zero CRITICAL or real risk findings exist.
+    INCOMPLETE is NOT a pass.
+    """
+    threshold = SEVERITY_ORDER[fail_on]
+    above = [f for f in findings if SEVERITY_ORDER[f["severity"]] >= threshold]
+    if not above:
+        return "PASS", 0
+    if all(f["category"] in INCOMPLETE_CATEGORIES and f["severity"] != "CRITICAL" for f in above):
+        return "INCOMPLETE", 3
+    return "BLOCK", 2
+
+
+def _print_report(
+    report: dict[str, Any],
+    as_json: bool,
+    fail_on: str,
+    blocked: bool,
+    outcome: str | None = None,
+) -> None:
+    eff_outcome = outcome or ("BLOCK" if blocked else "PASS")
+    exit_code = 2 if eff_outcome == "BLOCK" else (3 if eff_outcome == "INCOMPLETE" else 0)
     report = dict(report)
     report["severity_counts"] = severity_counts(report["findings"])
     report["fail_on"] = fail_on
-    report["blocked"] = blocked
+    report["result"] = eff_outcome
+    report["blocked"] = eff_outcome == "BLOCK"
+    report["incomplete"] = eff_outcome == "INCOMPLETE"
+    report["exit_code"] = exit_code
     report["version"] = __version__
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
     print(f"[PREFLIGHT v{__version__} {report['mode'].upper()}] target={report['target']}")
-    extras = {k: v for k, v in report.items() if k not in ("mode", "target", "findings", "severity_counts", "fail_on", "blocked", "version")}
+    extras = {
+        k: v
+        for k, v in report.items()
+        if k not in ("mode", "target", "findings", "severity_counts", "fail_on", "result", "blocked", "incomplete", "exit_code", "version")
+    }
     if extras:
         print("  " + " ".join(f"{k}={v}" for k, v in extras.items()))
     c = report["severity_counts"]
     print(f"  CRITICAL={c['CRITICAL']} HIGH={c['HIGH']} WARN={c['WARN']} INFO={c['INFO']}  (fail-on={fail_on})")
     for item in sorted(report["findings"], key=lambda f: -SEVERITY_ORDER[f["severity"]]):
         print(f"  [{item['severity']}] ({item['category']}) {item['path']} — {item['detail']}")
-    print("  RESULT: BLOCK — stop and review before cloning/installing/opening." if blocked else "  RESULT: PASS — no findings at or above the fail-on level.")
+    if eff_outcome == "BLOCK":
+        print("  RESULT: BLOCK — stop and review before cloning/installing/opening.")
+    elif eff_outcome == "INCOMPLETE":
+        print("  RESULT: INCOMPLETE — inspection could not cover all high-risk files (NOT a pass); clone safely with hooks disabled and run --path.")
+    else:
+        print("  RESULT: PASS — no findings at or above the fail-on level.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -4951,7 +5945,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref", help="Git branch, tag, or commit SHA to audit in --github mode")
     parser.add_argument("--hf-kind", default="models", choices=("models", "datasets", "spaces"))
     parser.add_argument("--hf-revision", help="Revision (branch, tag, or commit SHA) to audit in --hf mode")
-    parser.add_argument("--fail-on", default="HIGH", choices=("WARN", "HIGH", "CRITICAL"), help="Lowest severity that blocks (exit 2). Default: HIGH")
+    parser.add_argument("--fail-on", default="HIGH", choices=("WARN", "HIGH", "CRITICAL"), help="Lowest severity that blocks (exit 2) or marks incomplete (exit 3). Default: HIGH")
     parser.add_argument("--max-remote-files", type=int, default=40, help="Max high-risk files fetched in --github mode")
     parser.add_argument("--json", action="store_true", help="Machine-readable JSON output")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -4968,10 +5962,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
 
-    threshold = SEVERITY_ORDER[args.fail_on]
-    blocked = any(SEVERITY_ORDER[f["severity"]] >= threshold for f in report["findings"])
-    _print_report(report, as_json=args.json, fail_on=args.fail_on, blocked=blocked)
-    return 2 if blocked else 0
+    outcome, exit_code = classify_audit_outcome(report["findings"], args.fail_on)
+    _print_report(report, as_json=args.json, fail_on=args.fail_on, blocked=(outcome == "BLOCK"), outcome=outcome)
+    return exit_code
 
 
 if __name__ == "__main__":
