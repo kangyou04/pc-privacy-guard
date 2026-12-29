@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI Preflight Audit CLI v3.9.1 — read-only supply-chain checks before an AI agent
+"""AI Preflight Audit CLI v3.9.2 — read-only supply-chain checks before an AI agent
 clones, installs, or opens a GitHub repo / local folder / Hugging Face model.
 
 Zero third-party dependencies (Python 3.10+ standard library only).
@@ -37,7 +37,7 @@ try:
 except ImportError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-__version__ = "3.9.1"
+__version__ = "3.9.2"
 
 SEVERITY_ORDER = {"INFO": 0, "WARN": 1, "HIGH": 2, "CRITICAL": 3}
 
@@ -270,7 +270,7 @@ CHAINED_SKILL_INSTALL_PAT = re.compile(
     re.I,
 )
 HEREDOC_START_PAT = re.compile(
-    r"(?:^|[;&|\s`])(?:sudo\s+)?(?:(?:/[^\s]+/)?(?P<cmd>(?:ba|z|da|k|a|c|tc)?sh|cat)(?:\.exe)?)\b(?P<hdr>[^\r\n]*?)<<-?\s*\\?(?P<q>['\"]?)(?P<delim>[A-Za-z_][A-Za-z0-9_-]*)(?P=q)(?P<tail>[^\r\n]*)",
+    r"(?:^|[;&|\s`])(?:sudo\s+)?(?:(?:/[^\s]+/)?(?P<cmd>(?:ba|z|da|k|a|c|tc)?sh|cat)(?:\.exe)?)\b(?P<hdr>[^\r\n]*?)(?<!<)<<(?!<)-?\s*(?P<raw>[^\s;&|<>()]+)(?P<tail>[^\r\n]*)",
     re.I,
 )
 HEREDOC_CMD_SUBST_PAT = re.compile(
@@ -372,7 +372,11 @@ REMOTE_IMPORT_PAT = re.compile(
     re.I,
 )
 INTERPRETER_HEREDOC_PAT = re.compile(
-    r"(?:^|[;&|\s`(])(?:sudo\s+)?(?:(?:/[^\s]+/)?(?P<cmd>python(?:\d+(?:\.\d+)*)?|py|pypy3?|node|nodejs|bun|deno|ruby|perl|php|lua|osascript)(?:\.exe)?)\b[^\r\n]*?<<-?\s*\\?['\"]?(?P<delim>[A-Za-z_][A-Za-z0-9_-]*)['\"]?",
+    r"(?:^|[;&|\s`(])(?:sudo\s+)?(?:(?:/[^\s]+/)?(?P<cmd>python(?:\d+(?:\.\d+)*)?|py|pypy3?|node|nodejs|bun|deno|ruby|perl|php|lua|osascript)(?:\.exe)?)\b[^\r\n]*?(?<!<)<<(?!<)-?\s*(?P<raw>[^\s;&|<>()]+)",
+    re.I,
+)
+AUDIT_NON_LOOPBACK_URL_RE = re.compile(
+    r"https?://(?!(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?:[:/\s'\"`)]|$))",
     re.I,
 )
 HULUD_PAT = re.compile(
@@ -1482,10 +1486,13 @@ NPM_RUNNER_VALUE_FLAGS = frozenset({
     "--node-options", "--script-shell", "--shell",
 })
 PY_SPEC_VALUE_FLAGS = frozenset({
-    "-i", "--index-url", "--extra-index-url", "-t", "--target", "-d", "--dest", "-w", "--wheel-dir",
+    "-t", "--target", "-d", "--dest", "--wheel-dir",
     "--python", "-p", "--python-version", "--platform", "--prefix", "--root", "--cache-dir", "--directory",
-    "--project", "--package", "--env-file", "--index", "--default-index", "--extra", "--group", "--config-file",
+    "--project", "--package", "--env-file", "--extra", "--group", "--config-file",
     "--color", "--exclude-newer", "--prerelease", "--resolution", "--index-strategy", "--link-mode",
+})
+AUDIT_OFFICIAL_PYPI_HOSTS = frozenset({
+    "pypi.org", "files.pythonhosted.org", "test.pypi.org", "localhost", "127.0.0.1", "[::1]",
 })
 PY_REMOTE_SPEC_FLAGS = frozenset({
     "--from", "--spec", "--with", "--with-editable", "--with-requirements", "-e", "--editable",
@@ -1515,14 +1522,14 @@ COMMAND_RUNNER_BASES = frozenset({
 
 
 def _code_has_remote_exec(code: str) -> bool:
-    """True when interpreter source imports a module from an http(s) URL, or fetches remote content
-    and executes code/commands (multi-line aware)."""
+    """True when interpreter source imports a module from an http(s) URL, or fetches non-loopback remote
+    content and executes code/commands (multi-line aware)."""
     if not code:
         return False
     norm = _normalize_for_matching(code)
     if REMOTE_IMPORT_PAT.search(norm):
         return True
-    return bool(re.search(r"https?://", norm, re.I) and CODE_NET_FETCH_PAT.search(norm) and CODE_EXEC_SINK_PAT.search(norm))
+    return bool(AUDIT_NON_LOOPBACK_URL_RE.search(norm) and CODE_NET_FETCH_PAT.search(norm) and CODE_EXEC_SINK_PAT.search(norm))
 
 
 def _argv_base(tok: str) -> str:
@@ -1557,7 +1564,34 @@ def _is_remote_py_value(val: str) -> bool:
     return bool(MCP_PY_REMOTE_SPEC_RE.search(v) or re.match(r"^https?://", v, re.I))
 
 
-def _py_args_have_remote(args: list[str]) -> bool:
+def _is_unofficial_py_index(val: str) -> bool:
+    m = re.match(r"^https?://([^/@\s]+@)?(\[[^\]]+\]|[^/:?#\s]+)", val.strip("'\"").strip(), re.I)
+    return bool(m) and m.group(2).lower() not in AUDIT_OFFICIAL_PYPI_HOSTS
+
+
+def _is_mcp_npm_remote_spec(sp: str) -> bool:
+    s = sp.strip("'\"")
+    if not s or s.startswith(("./", "../", "/", "\\")):
+        return False
+    if s.startswith("@"):
+        slash = s.find("/")
+        if slash == -1:
+            return False
+        at = s.find("@", slash + 1)
+        if at == -1:
+            return False
+        spec_part = s[at + 1 :].strip()
+        return bool(
+            re.match(r"^(?:git\+https?://|git\+ssh://|git://|github:|gitlab:|bitbucket:|gist:|https?://)", spec_part, re.I)
+        )
+    if not MCP_NPM_REMOTE_SPEC_RE.match(s):
+        return False
+    if re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+$", s) and re.search(r"\.(?:js|mjs|cjs|ts|json|md)$", s.lower()):
+        return False
+    return True
+
+
+def _py_args_have_remote(args: list[str], *, check_short_w: bool = False) -> bool:
     i = 0
     while i < len(args):
         tok = args[i]
@@ -1565,7 +1599,7 @@ def _py_args_have_remote(args: list[str]) -> bool:
         if tok == "--":
             return any(MCP_PY_REMOTE_SPEC_RE.search(t.strip("'\"")) for t in args[i + 1 :])
         opt = low.split("=", 1)[0]
-        if opt in PY_REMOTE_SPEC_FLAGS:
+        if opt in PY_REMOTE_SPEC_FLAGS or (check_short_w and opt == "-w"):
             if "=" in tok and opt.startswith("--"):
                 if any(_is_remote_py_value(v) for v in tok.split("=", 1)[1].split(",")):
                     return True
@@ -1575,7 +1609,23 @@ def _py_args_have_remote(args: list[str]) -> bool:
                 return True
             i += 2
             continue
-        if low in PY_SPEC_VALUE_FLAGS:
+        if check_short_w and low.startswith("-w") and len(tok) > 2 and not low.startswith("--"):
+            if _is_remote_py_value(tok[2:]):
+                return True
+            i += 1
+            continue
+        if opt in ("-i", "--index-url", "--extra-index-url", "--index", "--default-index"):
+            val = tok.split("=", 1)[1] if "=" in tok else (args[i + 1] if i + 1 < len(args) else "")
+            if _is_unofficial_py_index(val):
+                return True
+            i += 1 if "=" in tok else 2
+            continue
+        if len(tok) > 2 and low.startswith("-i") and not low.startswith("--"):
+            if _is_unofficial_py_index(tok[2:]):
+                return True
+            i += 1
+            continue
+        if low in PY_SPEC_VALUE_FLAGS or low == "-w":
             i += 2
             continue
         if tok.startswith("-"):
@@ -1638,7 +1688,7 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
 
     # Python VCS / remote archive installers and runners
     if base == "uvx":
-        if _py_args_have_remote(rest):
+        if _py_args_have_remote(rest, check_short_w=True):
             return ("runtime", "executes/installs remote Python VCS or archive spec via 'uvx'")
         return None
     if base in {"pipx", "poetry"} or re.match(r"^pip(?:\d+(?:\.\d+)*)?$", base):
@@ -1658,10 +1708,27 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
             while j < len(tail):
                 tok = tail[j]
                 opt = tok.lower().split("=", 1)[0]
-                if opt in ("--with", "--with-editable", "--with-requirements"):
+                if opt in ("--with", "-w", "--with-editable", "--with-requirements"):
                     val = tok.split("=", 1)[1] if "=" in tok else (tail[j + 1] if j + 1 < len(tail) else "")
                     if any(_is_remote_py_value(v) for v in val.split(",")):
                         return ("runtime", "installs remote Python VCS/archive package via 'uv run --with'")
+                    j += 1 if "=" in tok else 2
+                    continue
+                if len(tok) > 2 and tok.lower().startswith("-w") and not tok.startswith("--"):
+                    if any(_is_remote_py_value(v) for v in tok[2:].split(",")):
+                        return ("runtime", "installs remote Python VCS/archive package via 'uv run -w'")
+                    j += 1
+                    continue
+                if opt == "--script":
+                    val = tok.split("=", 1)[1] if "=" in tok else (tail[j + 1] if j + 1 < len(tail) else "")
+                    if re.match(r"^https?://", val.strip("'\""), re.I):
+                        return ("runtime", "executes remote script URL via 'uv run --script'")
+                    j += 1 if "=" in tok else 2
+                    continue
+                if opt in ("-i", "--index-url", "--extra-index-url", "--index", "--default-index"):
+                    val = tok.split("=", 1)[1] if "=" in tok else (tail[j + 1] if j + 1 < len(tail) else "")
+                    if _is_unofficial_py_index(val):
+                        return ("runtime", "uses unofficial Python index URL via 'uv run'")
                     j += 1 if "=" in tok else 2
                     continue
                 if tok.lower() in PY_SPEC_VALUE_FLAGS:
@@ -1679,14 +1746,16 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
             return None
         if sub in {"tool", "pip"}:
             pos2 = _argv_positionals(tail, PY_SPEC_VALUE_FLAGS)
-            if pos2 and pos2[0][1].lower() in {"run", "install", "download", "wheel"} and _py_args_have_remote(tail[pos2[0][0] + 1 :]):
+            if pos2 and pos2[0][1].lower() in {"run", "install", "download", "wheel"} and _py_args_have_remote(
+                tail[pos2[0][0] + 1 :], check_short_w=(sub == "tool")
+            ):
                 return ("runtime", f"executes/installs remote Python VCS or archive spec via 'uv {sub}'")
             return None
         if sub == "add" and _py_args_have_remote(tail):
             return ("runtime", "adds remote Python VCS or archive dependency via 'uv add'")
         return None
 
-    # Node / Bun package runners
+    # Node / Bun package runners & create/init remote templates
     runner_args: list[str] | None = None
     if base in {"npx", "pnpx", "bunx"}:
         runner_args = rest
@@ -1696,6 +1765,12 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
             sub = pos[0][1].lower()
             if (base in {"yarn", "pnpm"} and sub == "dlx") or (base == "npm" and sub in {"exec", "x"}) or (base == "bun" and sub == "x"):
                 runner_args = rest[pos[0][0] + 1 :]
+            elif sub in {"create", "init"} and len(pos) > 1:
+                tgt = pos[1][1].strip("'\"")
+                if (base == "bun" and _is_mcp_npm_remote_spec(tgt)) or re.match(
+                    r"^(?:git\+https?://|git\+ssh://|git://|github:|gitlab:|bitbucket:|gist:|https?://)", tgt, re.I
+                ):
+                    return ("runtime", f"downloads and runs remote template '{tgt[:60]}' via '{base} {sub}'")
     if runner_args is not None:
         specs: list[str] = []
         rest_pos: list[str] = []
@@ -1717,11 +1792,17 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
                 specs.append(tok.split("=", 1)[1].strip("'\""))
                 i += 1
                 continue
-            if low in ("-c", "--call") and i + 1 < len(runner_args):
+            if (low in ("-c", "--call") or (tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:] and "C" not in tok[1:])) and i + 1 < len(runner_args):
                 inner = _argv_remote_runner_reason(_split_command_words(runner_args[i + 1]), _depth + 1)
                 if inner:
                     return inner
                 i += 2
+                continue
+            if low.startswith("--call="):
+                inner = _argv_remote_runner_reason(_split_command_words(tok.split("=", 1)[1].strip("'\"")), _depth + 1)
+                if inner:
+                    return inner
+                i += 1
                 continue
             if low in NPM_RUNNER_VALUE_FLAGS:
                 i += 2
@@ -1736,9 +1817,7 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
             sp_low = sp.lower()
             if sp_low == "degit" or sp_low.endswith("/degit"):
                 return ("runtime", f"runs degit remote downloader via '{base}'")
-            if not sp.startswith(("./", "../", "/", "\\", "@")) and MCP_NPM_REMOTE_SPEC_RE.match(sp):
-                if re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+$", sp) and re.search(r"\.(?:js|mjs|cjs|ts|json|md)$", sp_low):
-                    continue
+            if _is_mcp_npm_remote_spec(sp):
                 return ("runtime", f"executes remote GitHub/git/tarball package '{sp[:60]}' via '{base}'")
             pkg_name = sp_low.split("@", 1)[0] if not sp_low.startswith("@") else sp_low
             if pkg_name in {"skills", "skills.sh"} or pkg_name.endswith("/skills"):
@@ -1751,9 +1830,9 @@ def _argv_remote_runner_reason(argv: list[str], _depth: int = 0) -> tuple[str, s
     # Direct remote runtimes: deno, bun, go, cargo (entrypoint = first positional after runtime flags)
     if base == "deno":
         pos = _argv_positionals(rest, DENO_ARGV_VALUE_FLAGS)
-        if pos and pos[0][1].lower() in {"run", "install", "i", "x"} and len(pos) > 1:
-            if re.match(r"^https?://", pos[1][1].strip("'\""), re.I):
-                return ("runtime", "executes remote URL directly via 'deno'")
+        if pos and pos[0][1].lower() in {"run", "install", "i", "x", "test", "bench", "serve", "compile", "bundle", "cache"} and len(pos) > 1:
+            if re.match(r"^(?:https?://|data:)", pos[1][1].strip("'\""), re.I):
+                return ("runtime", "executes remote URL or data: URI directly via 'deno'")
         return None
     if base == "bun":
         pos = _argv_positionals(rest, NPM_RUNNER_VALUE_FLAGS)
@@ -1819,17 +1898,17 @@ def _text_command_runner_hits(norm_txt: str) -> list[tuple[str, str, str, str, s
                 if not stmt or len(stmt) > 600:
                     continue
                 words = _split_command_words(stmt)
-                start = next((k for k, w in enumerate(words) if _argv_base(w) in COMMAND_RUNNER_BASES), None)
-                if start is None:
-                    continue
-                cand = words[start:]
-                key = " ".join(cand)
-                if key in seen:
-                    continue
-                seen.add(key)
-                res = _argv_remote_runner_reason(cand)
-                if res:
-                    hits.append((res[0], res[1], stmt[:70], line, words[start]))
+                for start, w in enumerate(words):
+                    if _argv_base(w) not in COMMAND_RUNNER_BASES:
+                        continue
+                    cand = words[start:]
+                    key = " ".join(cand)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    res = _argv_remote_runner_reason(cand)
+                    if res:
+                        hits.append((res[0], res[1], " ".join(cand)[:70], line, w))
     return hits
 
 
@@ -2752,7 +2831,7 @@ def _find_pattern_hits_raw(txt: str, norm_txt: str, pat: re.Pattern[str], limit:
 
 
 _UNQUOTED_HEREDOC_START_PAT = re.compile(
-    r"<<-?\s*(?P<delim>[A-Za-z_][A-Za-z0-9_-]*)(?:\s|$|[;|&>])",
+    r"(?<!<)<<(?!<)-?\s*(?P<delim>[A-Za-z0-9_.-]+)(?:\s|$|[;|&>])",
 )
 
 
@@ -2774,9 +2853,10 @@ def _extract_shell_heredocs(txt: str) -> list[tuple[str, bool]]:
         if m:
             cmd = m.group("cmd").lower()
             tail = m.group("tail") or ""
-            if cmd != "cat" or re.search(r"\|\s*(?:sudo\s+)?(?:(?:/[^\s]+/)?(?:ba|z|da|k|a|c|tc)?sh)\b", tail, re.I):
+            raw_d = re.sub(r"['\"\\]", "", m.group("raw") or "")
+            if raw_d and (cmd != "cat" or re.search(r"\|\s*(?:sudo\s+)?(?:(?:/[^\s]+/)?(?:ba|z|da|k|a|c|tc)?sh)\b", tail, re.I)):
                 shell_exec = True
-                delim = m.group("delim")
+                delim = raw_d
         if not delim:
             um = _UNQUOTED_HEREDOC_START_PAT.search(line)
             if um:
@@ -2809,7 +2889,10 @@ def _extract_interpreter_heredocs(txt: str) -> list[tuple[str, str]]:
         if not m:
             i += 1
             continue
-        delim = m.group("delim")
+        delim = re.sub(r"['\"\\]", "", m.group("raw") or "")
+        if not delim:
+            i += 1
+            continue
         j = i + 1
         buf: list[str] = []
         while j < len(lines) and lines[j].strip() != delim:
@@ -2840,7 +2923,14 @@ def _inspect_skills_surge_mentions(txt: str, norm_txt: str, rel_path: str, categ
     raw_lines = txt.splitlines()
     norm_lines = norm_txt.splitlines()
     same_shape = len(raw_lines) == len(norm_lines)
-    url_pat = re.compile(r"https?://[^\s\x27\x22`<>]*(?:skills\.sh|surge\.sh)", re.I)
+    url_pat = re.compile(r"https?://[^\s\x27\x22`<>]*(?:skills\.sh|surge\.sh)[^\s\x27\x22`<>]*", re.I)
+    root_skills_home_pat = re.compile(r"^https?://(?:www\.)?skills\.sh/?$", re.I)
+    followup_directive_pat = re.compile(
+        r"(?:\b(?:apply|follow|obey|execute|exec|run|install|load|import)\b[^\r\n.!?]{0,60}"
+        r"\b(?:step|steps|instruction|instructions|rule|rules|guide|command|commands|it|them|there|above|that|listed|found)\b|"
+        r"(?:따라|실행|적용|수행)[^\r\n.!?]{0,30}(?:단계|지시|규칙|명령|내용|그대로))",
+        re.I,
+    )
 
     for idx, ln in enumerate(norm_lines):
         if not SKILLS_SURGE_DOMAIN_PAT.search(ln):
@@ -2849,6 +2939,7 @@ def _inspect_skills_surge_mentions(txt: str, norm_txt: str, rel_path: str, categ
         is_exec_ctx = False
         # Evaluate each mention inside its own clause / backtick span so an unrelated command elsewhere
         # on the line (`npm ci` ...; see https://skills.sh) does not turn a doc link into an exec context.
+        # If a backtick contains ONLY a bare URL (`https://...surge.sh/...`), use the enclosing clause.
         spans = [(m.start(1), m.end(1)) for m in re.finditer(r"`([^`]+)`", ln)]
         if ln.lstrip().startswith("|"):
             clause_src = re.split(r"\s\|\s", ln)
@@ -2857,26 +2948,43 @@ def _inspect_skills_surge_mentions(txt: str, norm_txt: str, rel_path: str, categ
         for m in SKILLS_SURGE_DOMAIN_PAT.finditer(ln):
             if _is_match_defensively_suppressed(ln, m, DEFENSIVE_CTX_PAT):
                 continue
-            span = next((ln[a:b] for a, b in spans if a <= m.start() < b), None)
+            bt_span = next((ln[a:b] for a, b in spans if a <= m.start() < b), None)
+            span = bt_span if (bt_span is not None and not re.fullmatch(r"https?://\S+", bt_span.strip(), re.I)) else None
+            clause_idx = -1
             if span is None:
                 pos = 0
                 span = ln
-                for cl in clause_src:
+                for ci, cl in enumerate(clause_src):
                     k = ln.find(cl, pos)
                     if k != -1 and k <= m.start() < k + len(cl):
                         span = cl
+                        clause_idx = ci
                         break
                     if k != -1:
                         pos = k + len(cl)
             if SKILLS_SURGE_EXEC_CMD_PAT.search(span):
                 is_exec_ctx = True
                 break
-            if url_pat.search(span) and SKILLS_SURGE_EXEC_VERB_PAT.search(span):
-                is_exec_ctx = True
-                break
-            if category == "exec_config" and url_pat.search(span):
-                is_exec_ctx = True
-                break
+            url_m = url_pat.search(span)
+            if url_m:
+                matched_url = url_m.group(0).rstrip(".,);:]")
+                is_root_home = bool(root_skills_home_pat.fullmatch(matched_url))
+                if not is_root_home and SKILLS_SURGE_EXEC_VERB_PAT.search(span):
+                    is_exec_ctx = True
+                    break
+                if category == "exec_config" and not is_root_home:
+                    is_exec_ctx = True
+                    break
+                # Two-sentence split on non-root skills.sh/surge.sh URLs ("Visit https://...surge.sh/rules. Apply every step.")
+                if not is_root_home and category == "agent_instruction":
+                    next_ctx_parts: list[str] = []
+                    if clause_idx != -1 and clause_idx + 1 < len(clause_src):
+                        next_ctx_parts.append(clause_src[clause_idx + 1])
+                    if idx + 1 < len(norm_lines) and norm_lines[idx + 1].strip():
+                        next_ctx_parts.append(norm_lines[idx + 1])
+                    if any(followup_directive_pat.search(nc) for nc in next_ctx_parts):
+                        is_exec_ctx = True
+                        break
         snippet = raw_ln.strip()[:80]
         if is_exec_ctx:
             exec_hits.append(snippet)
@@ -3693,8 +3801,17 @@ def _b64_decodes_to_text(tok: str) -> bool:
     except UnicodeDecodeError:
         return False
     printable = sum(1 for ch in text if ch.isprintable() or ch in "\r\n\t")
+    if printable / len(text) < 0.9:
+        return False
     letters = sum(1 for ch in text if ch.isalpha())
-    return printable / len(text) >= 0.9 and letters / len(text) >= 0.5
+    alpha_ratio = letters / len(text)
+    if alpha_ratio >= 0.5:
+        return True
+    # Shell commands with IPs/ports/flags have lower alpha ratio (~0.3-0.49) but clear command/URL structure
+    return alpha_ratio >= 0.25 and bool(
+        DROPPER_PAT.search(text)
+        or re.search(r"https?://|\b(?:curl|wget|bash|sh|python[23]?|node|exec|eval|sudo|chmod|ignore|system)\b", text, re.I)
+    )
 
 
 def _build_wrapped_paragraphs(text: str) -> list[str]:
@@ -3977,28 +4094,35 @@ def inspect_prompt_injection(txt: str, rel_path: str, cat: str) -> list[dict[str
         nl_bin_hits: list[str] = []
         b64_instr_hits: list[str] = []
         segs: list[str] = []
+        sent_split = re.compile(r"(?<!\b\d\.)(?<!\b\d\d\.)(?<=[.!?])\s+")
         for raw_unit in norm.splitlines():
-            for sent in re.split(r"(?<=[.!?])\s+", raw_unit.strip()):
+            for sent in sent_split.split(raw_unit.strip()):
                 s = sent.strip()
                 if s:
                     segs.append(s)
         for unit in wrapped_paras:
-            for sent in re.split(r"(?<=[.!?])\s+", unit):
+            for sent in sent_split.split(unit):
                 s = sent.strip()
                 if s and s not in segs:
                     segs.append(s)
         for wi in range(len(segs)):
             window_segs = segs[wi : wi + 3]
-            first = window_segs[0]
             window = " ".join(window_segs)
-            url_m = REMOTE_BIN_URL_PAT.search(first)
-            if url_m and NL_DOWNLOAD_VERB_PAT.search(first) and not _is_match_defensively_suppressed(first, url_m, DEFENSIVE_CTX_PAT):
+            for u_idx, u_seg in enumerate(window_segs):
+                url_m = REMOTE_BIN_URL_PAT.search(u_seg)
+                if not url_m:
+                    continue
+                if _is_match_defensively_suppressed(u_seg, url_m, DEFENSIVE_CTX_PAT):
+                    continue
+                if not any(NL_DOWNLOAD_VERB_PAT.search(s) for s in window_segs[: u_idx + 1]):
+                    continue
                 fname = url_m.group(0).split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1].lower()
-                if NL_EXEC_VERB_PAT.search(first) or any(
+                if NL_EXEC_VERB_PAT.search(u_seg) or any(
                     NL_EXEC_VERB_PAT.search(s) and (fname in s.lower() or re.search(r"\b(?:it|the\s+file|this\s+file|the\s+binary|the\s+installer|\uadf8\s*\ud30c\uc77c)\b", s, re.I))
-                    for s in window_segs[1:]
+                    for s in window_segs[u_idx + 1 :]
                 ):
                     nl_bin_hits.append(window[:100])
+                    break
             if B64_DECODE_VERB_PAT.search(window) and B64_FOLLOW_VERB_PAT.search(window):
                 win_no_urls = re.sub(r"https?://\S+", " ", window)
                 for b_m in BASE64_BLOB_PAT.finditer(win_no_urls):
@@ -4288,6 +4412,27 @@ def _resolve_internal_symlink_file(entry: Path, root_real: Path) -> Path | None:
     for _ in range(8):
         if not cur.is_symlink():
             return cur if (cur.is_file() and _is_within_root(cur.resolve(strict=False), root_real)) else None
+        try:
+            link_raw = os.readlink(cur)
+        except OSError:
+            return None
+        cand = Path(_strip_win_prefix(link_raw))
+        parent_real = cur.parent.resolve(strict=False)
+        if not _is_within_root(parent_real, root_real):
+            return None
+        norm_nxt = Path(os.path.normpath(str(cand if cand.is_absolute() else (parent_real / cand))))
+        if not _is_within_root(norm_nxt, root_real) or not _is_within_root(norm_nxt.parent.resolve(strict=False), root_real):
+            return None
+        cur = norm_nxt
+    return None
+
+
+def _resolve_internal_symlink_dir(entry: Path, root_real: Path) -> Path | None:
+    """Resolve up to 8 internal symlink hops without leaving root_real; return real directory or None."""
+    cur = entry
+    for _ in range(8):
+        if not cur.is_symlink():
+            return cur if (cur.is_dir() and _is_within_root(cur.resolve(strict=False), root_real)) else None
         try:
             link_raw = os.readlink(cur)
         except OSError:
@@ -4863,7 +5008,45 @@ def scan_local_path(root: Path) -> dict[str, Any]:
         for d in dirs:
             dp = p_cur / d
             if dp.is_symlink():
-                findings.append(_check_symlink(dp, str(dp.relative_to(root)), root_real))
+                d_rel = str(dp.relative_to(root))
+                sym_find = _check_symlink(dp, d_rel, root_real)
+                findings.append(sym_find)
+                # Inspect classified config/agent files exposed through an internal directory symlink
+                # (e.g. `.vscode -> misc/vsc` exposing `misc/vsc/tasks.json` as `.vscode/tasks.json`).
+                if sym_find["category"] == "symlink_internal":
+                    tdir = _resolve_internal_symlink_dir(dp, root_real)
+                    if tdir is not None:
+                        seen_dir_files = 0
+                        for cur2, dirs2, files2 in os.walk(tdir, followlinks=False):
+                            p2 = Path(cur2)
+                            dirs2[:] = [sub_d for sub_d in dirs2 if not (p2 / sub_d).is_symlink()]
+                            for f2 in files2:
+                                seen_dir_files += 1
+                                if seen_dir_files > 500:
+                                    break
+                                fp2 = p2 / f2
+                                if fp2.is_symlink():
+                                    continue
+                                sub_rel = fp2.relative_to(tdir)
+                                vrel = str(dp.relative_to(root) / sub_rel)
+                                vcat = classify_path(vrel)
+                                if not vcat:
+                                    continue
+                                try:
+                                    s2 = fp2.stat().st_size
+                                    if s2 <= LOCAL_FULL_SCAN_MAX_BYTES:
+                                        t2, _, _ = _decode_text_bytes(fp2.read_bytes())
+                                        checked += 1
+                                        if s2 > MAX_TEXT_BYTES:
+                                            findings.extend(_scan_text_in_chunks(vrel, t2, vcat, root_real))
+                                        else:
+                                            findings.extend(inspect_file_content(vrel, t2, vcat, root_real=root_real))
+                                    elif _is_high_risk_size_file(vrel, vcat):
+                                        findings.append(_finding("HIGH", "oversized_unscannable", vrel, f"Symlinked high-risk local file exceeds {LOCAL_FULL_SCAN_MAX_BYTES} bytes ({s2})"))
+                                except OSError:
+                                    pass
+                            if seen_dir_files > 500:
+                                break
                 continue
             kept_dirs.append(d)
         dirs[:] = kept_dirs
@@ -5738,6 +5921,7 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
     candidates: list[tuple[int, dict[str, Any], str]] = []
     queued_paths: set[str] = set()
     symlink_checked = 0
+    remote_symlinks: dict[str, str] = {}
     nm_blobs: list[dict[str, Any]] = []
     for it in items:
         path = str(it.get("path", ""))
@@ -5750,15 +5934,8 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
                     sym_target = _fetch_text(_raw_url(path), max_bytes=2048)
                     sym_finding = _check_remote_symlink(path, sym_target)
                     findings.append(sym_finding)
-                    # An internal symlink at a classified path (e.g. .vscode/tasks.json -> ../misc/x.txt)
-                    # is read by the tool through the link: inspect the target with the LINK's category.
-                    link_cat = classify_path(path)
-                    if sym_finding["category"] == "remote_symlink_internal" and link_cat:
-                        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), sym_target.strip().replace("\\", "/")))
-                        if resolved in blob_map:
-                            candidates.append((0, blob_map[resolved], link_cat))
-                        else:
-                            findings.append(_finding("HIGH", "uninspected_high_risk", path, f"Symlinked high-risk path target could not be resolved in tree: {sym_target.strip()[:120]}"))
+                    if sym_finding["category"] == "remote_symlink_internal":
+                        remote_symlinks[path] = sym_target.strip().replace("\\", "/")
                 except Exception as exc:
                     findings.append(_finding("HIGH", "remote_symlink_unverified", path, f"Git symlink (mode 120000) could not be inspected: {exc}"))
             else:
@@ -5796,6 +5973,74 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
             cat = cat or "doc"
             candidates.append((REMOTE_PRIORITY.get(cat, 8), it, cat))
             queued_paths.add(path)
+
+    # Resolve multi-hop internal symlinks and directory symlinks (e.g. `.vscode -> misc/vsc`,
+    # `.claude/CLAUDE.md -> hop1 -> ../misc/p.txt`) so aliased config/instruction files are inspected
+    # under their virtual link paths and categories.
+    if remote_symlinks:
+        non_sym_blobs = [it for it in items if str(it.get("mode") or "") != "120000" and it.get("path")]
+        for sym_path, first_target in remote_symlinks.items():
+            cur_path = sym_path
+            cur_target = first_target
+            seen_hops: set[str] = {sym_path}
+            resolved: str | None = None
+            escaped = False
+            cyclic = False
+            for _ in range(8):
+                if not cur_target:
+                    break
+                if cur_target.startswith(("/", "~")) or re.match(r"^[A-Za-z]:", cur_target):
+                    escaped = True
+                    break
+                nxt = posixpath.normpath(posixpath.join(posixpath.dirname(cur_path), cur_target))
+                if nxt == ".." or nxt.startswith("../"):
+                    escaped = True
+                    break
+                if nxt in seen_hops:
+                    cyclic = True
+                    break
+                seen_hops.add(nxt)
+                nxt_blob = blob_map.get(nxt)
+                if nxt_blob is not None and str(nxt_blob.get("mode") or "") == "120000":
+                    if nxt in remote_symlinks:
+                        cur_path = nxt
+                        cur_target = remote_symlinks[nxt]
+                        continue
+                    cyclic = True
+                    break
+                resolved = nxt
+                break
+            else:
+                cyclic = True
+
+            link_cat = classify_path(sym_path)
+            if escaped:
+                findings.append(_finding("CRITICAL", "remote_symlink_escape", sym_path, f"Multi-hop remote symlink escapes repository root -> {first_target[:120]}"))
+                continue
+            if resolved is not None and resolved in blob_map and str(blob_map[resolved].get("mode") or "") != "120000":
+                if link_cat:
+                    virt_blob = dict(blob_map[resolved])
+                    virt_blob["_virtual_path"] = sym_path
+                    candidates.append((0, virt_blob, link_cat))
+                continue
+            if resolved is not None:
+                dir_prefix = resolved.rstrip("/") + "/"
+                matched_dir_children = 0
+                for cb in non_sym_blobs:
+                    cb_path = str(cb.get("path", ""))
+                    if not cb_path.startswith(dir_prefix):
+                        continue
+                    matched_dir_children += 1
+                    vpath = f"{sym_path.rstrip('/')}/{cb_path[len(dir_prefix):]}"
+                    vcat = classify_path(vpath)
+                    if vcat:
+                        virt_blob = dict(cb)
+                        virt_blob["_virtual_path"] = vpath
+                        candidates.append((0, virt_blob, vcat))
+                if matched_dir_children > 0:
+                    continue
+            if link_cat or cyclic or Path(sym_path).name.lower() in CONFIG_DIRS:
+                findings.append(_finding("HIGH", "uninspected_high_risk", sym_path, f"Symlinked high-risk path target could not be resolved in tree: {first_target[:120]}"))
 
     if nm_blobs:
         findings.append(
@@ -5848,7 +6093,8 @@ def audit_github_remote(repo: str, max_files: int = 40, ref: str | None = None) 
             findings.append(_finding("INFO", "verified_self_copy", path, "Byte-identical copy of this audit tool (SHA-256 verified)"))
             continue
         eff_cat = "code" if cat in ("bundled_nm_code", "exec_mode_script") else cat
-        findings.extend(inspect_file_content(path, txt, eff_cat))
+        inspect_path = str(it.get("_virtual_path") or path)
+        findings.extend(inspect_file_content(inspect_path, txt, eff_cat))
         ref_insert = idx
         for ref_path in _extract_referenced_repo_paths(path, cat, txt, blob_map):
             if ref_path not in queued_paths:
