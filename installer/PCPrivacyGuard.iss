@@ -3,7 +3,7 @@
 ; and the runtime data/ folder stays writable while preserving existing guard_data.db on upgrade.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "1.2.2"
 #endif
 
 #define MyAppName "PC Privacy Guard"
