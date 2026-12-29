@@ -5896,6 +5896,17 @@ def classify_audit_outcome(findings: list[dict[str, str]], fail_on: str = "HIGH"
     return "BLOCK", 2
 
 
+def _safe_print(text: str, *, file: Any = None) -> None:
+    """Print Unicode text safely even when stdout/stderr uses a legacy Windows codepage (e.g. cp1252)."""
+    target = sys.stdout if file is None else file
+    try:
+        print(text, file=target)
+    except UnicodeEncodeError:
+        enc = getattr(target, "encoding", None) or "ascii"
+        safe = text.encode(enc, errors="backslashreplace").decode(enc, errors="replace")
+        print(safe, file=target)
+
+
 def _print_report(
     report: dict[str, Any],
     as_json: bool,
@@ -5914,26 +5925,29 @@ def _print_report(
     report["exit_code"] = exit_code
     report["version"] = __version__
     if as_json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        try:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        except UnicodeEncodeError:
+            print(json.dumps(report, ensure_ascii=True, indent=2))
         return
-    print(f"[PREFLIGHT v{__version__} {report['mode'].upper()}] target={report['target']}")
+    _safe_print(f"[PREFLIGHT v{__version__} {report['mode'].upper()}] target={report['target']}")
     extras = {
         k: v
         for k, v in report.items()
         if k not in ("mode", "target", "findings", "severity_counts", "fail_on", "result", "blocked", "incomplete", "exit_code", "version")
     }
     if extras:
-        print("  " + " ".join(f"{k}={v}" for k, v in extras.items()))
+        _safe_print("  " + " ".join(f"{k}={v}" for k, v in extras.items()))
     c = report["severity_counts"]
-    print(f"  CRITICAL={c['CRITICAL']} HIGH={c['HIGH']} WARN={c['WARN']} INFO={c['INFO']}  (fail-on={fail_on})")
+    _safe_print(f"  CRITICAL={c['CRITICAL']} HIGH={c['HIGH']} WARN={c['WARN']} INFO={c['INFO']}  (fail-on={fail_on})")
     for item in sorted(report["findings"], key=lambda f: -SEVERITY_ORDER[f["severity"]]):
-        print(f"  [{item['severity']}] ({item['category']}) {item['path']} — {item['detail']}")
+        _safe_print(f"  [{item['severity']}] ({item['category']}) {item['path']} — {item['detail']}")
     if eff_outcome == "BLOCK":
-        print("  RESULT: BLOCK — stop and review before cloning/installing/opening.")
+        _safe_print("  RESULT: BLOCK — stop and review before cloning/installing/opening.")
     elif eff_outcome == "INCOMPLETE":
-        print("  RESULT: INCOMPLETE — inspection could not cover all high-risk files (NOT a pass); clone safely with hooks disabled and run --path.")
+        _safe_print("  RESULT: INCOMPLETE — inspection could not cover all high-risk files (NOT a pass); clone safely with hooks disabled and run --path.")
     else:
-        print("  RESULT: PASS — no findings at or above the fail-on level.")
+        _safe_print("  RESULT: PASS — no findings at or above the fail-on level.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -5959,7 +5973,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             report = audit_hf_remote(args.hf, kind=args.hf_kind, revision=args.hf_revision)
     except Exception as exc:
-        print(f"[ERROR] {exc}", file=sys.stderr)
+        _safe_print(f"[ERROR] {exc}", file=sys.stderr)
         return 1
 
     outcome, exit_code = classify_audit_outcome(report["findings"], args.fail_on)
